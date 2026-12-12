@@ -51,7 +51,7 @@ You can change the hotkeys on the Settings tab. The app window also has:
 
 - **History:** each song found, one row for each song, with search and sort. A round button plays Apple's free clip of the song, so you can check the match.
 - **Favourites:** the songs with a heart.
-- **Apps:** what Tune listens to. "Only these apps" (the default) or "All apps except".
+- **Apps:** what Tune listens to. "Only these apps" (the default) or "All apps except". The browsers and VLC start with a tick, and show only if you have them.
 - **Settings:** card time, corner, sensitivity, hotkeys, "Start with Windows" ("Start at login" on a Mac), and an export of all songs to a CSV file (shown in Finder on a Mac).
 
 ## Privacy

@@ -24,7 +24,7 @@ export function Apps({
 }) {
   const [apps, setApps] = useState<AppRow[]>([]);
 
-  // Rust gives the apps that play audio now and the apps that are ticked.
+  // Rust gives the apps that play audio now and the ticked apps that are installed.
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -48,7 +48,8 @@ export function Apps({
 
   const { mode } = settings;
   const ticked = settings[mode];
-  const n = ticked.length;
+  // Not `ticked.length`: an app that is ticked but not installed has no row.
+  const n = apps.filter((app) => ticked.includes(app.exe)).length;
   return (
     <div className="apps">
       {!bare && (

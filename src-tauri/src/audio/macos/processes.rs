@@ -255,15 +255,15 @@ pub fn load(pids: impl IntoIterator<Item = i32>) -> Table {
 }
 
 /// The app list for the picker: each app with an audio process, and whether it plays.
-/// A daemon or a tool shows only while it plays: macOS has a dozen silent ones
-/// (`corespeechd`, `heard`…) that nobody wants to pick.
+/// A daemon, a tool or an app with no Dock icon shows only while it plays: macOS has a
+/// dozen silent ones (`corespeechd`, `loginwindow`…) that nobody wants to pick.
 pub fn list_apps() -> ca::Result<Vec<AppInfo>> {
     let procs = audio_procs()?;
     let own = std::process::id() as i32;
     let table = load(procs.iter().map(|p| p.pid).chain([own]));
     Ok(group(&table, &procs, own)
         .into_iter()
-        .filter(|a| a.is_app || a.playing)
+        .filter(|a| a.playing || a.pids.iter().any(|&p| in_dock(owner(&table, p))))
         .map(|a| AppInfo {
             exe: a.id,
             name: Some(a.name),
@@ -316,6 +316,16 @@ fn parent(pid: i32) -> Option<i32> {
         )
     };
     (got == size).then_some(info.pbsi_ppid as i32)
+}
+
+/// `pid` is an app with a Dock icon. The parts of macOS that use audio (the login window,
+/// Control Centre, Siri) are apps too, but have none, and neither has a menu bar app.
+fn in_dock(pid: i32) -> bool {
+    use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
+    objc2::rc::autoreleasepool(|_| {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .is_some_and(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
+    })
 }
 
 /// The app's lowercase bundle id and name, if `pid` is an app that LaunchServices knows.
