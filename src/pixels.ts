@@ -31,7 +31,16 @@ export const SIGNS = {
     ROUND.filter(([x, y]) => x === MIDDLE || y === MIDDLE),
   ),
   pause: sign(cells(2, 7, 4, 4), cells(2, 7, 9, 4)),
-  play: sign(cells(2, 7, 4, 4), cells(2, 5, 6, 5), cells(1, 3, 8, 6), cells(1, 1, 9, 7)),
+  // Each row is one cell longer or shorter than the last, so the sides are straight. The
+  // three corners are there twice, to make 28.
+  play: sign(
+    ...[1, 2, 3, 4, 5, 4, 3, 2, 1].map((w, i) => cells(w, 1, 5, 3 + i)),
+    [
+      [5, 3],
+      [9, 7],
+      [5, 11],
+    ],
+  ),
   note: sign(
     cells(6, 2, 5, 3),
     cells(1, 4, 5, 5),
