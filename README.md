@@ -20,7 +20,7 @@ Tune needs Windows 10 version 2004 or later, or Windows 11. The installer is for
 
 Tune needs macOS 14.2 or later. It was tested on Apple Silicon.
 
-1. Download the newest `Tune_…_Mac.dmg` from the [Releases page](https://github.com/nipsey-cosmo/tune-song-overlay/releases) and open it. Drag Tune to Applications.
+1. Download the newest `Tune_…_MacOS.dmg` from the [Releases page](https://github.com/nipsey-cosmo/tune-song-overlay/releases) and open it. Drag Tune to Applications.
 2. The first time, macOS says it can't check Tune, because the app has no Apple signature (an Apple developer account costs money, and Tune is free). Right-click Tune in Applications, choose **Open**, then **Open** again. Or try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 3. Start Tune. The first start shows the same two steps as on Windows. Tune captures nothing before you click **Start listening**.
 4. The first time Tune listens, macOS asks to let Tune record the sound of other apps ("System Audio Recording"). Click **Allow**. You do this once. If you said no, turn Tune on under **System Settings → Privacy & Security → Screen & System Audio Recording**, then start Tune again.
