@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use reqwest::{RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Serialize};
@@ -28,8 +28,12 @@ use crate::platform;
 /// The user registers `http://127.0.0.1:8697/callback` with Spotify. Spotify takes any port on
 /// this address for a PKCE login, so Tune can use a different port if this one is not free.
 const PORT: u16 = 8697;
-/// To read the playlists: a new login looks for the playlist that Tune made before.
-const SCOPES: &str = "playlist-modify-private playlist-read-private";
+/// To read the playlists: a new login looks for the playlist that Tune made before. To upload
+/// an image: the playlist's cover.
+const SCOPES: &str = "playlist-modify-private playlist-read-private ugc-image-upload";
+/// The playlist's cover: the app icon with square corners. Spotify takes a JPEG of 256 KB at
+/// most, as base64.
+const COVER: &[u8] = include_bytes!("../icons/playlist.jpg");
 /// How long Tune waits for the user to log in.
 const LOGIN_TIME: Duration = Duration::from_secs(5 * 60);
 /// A song that did not get through (no network) gets its next try after this time.
@@ -372,6 +376,15 @@ impl Spotify {
             !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()),
             "Spotify gave no playlist ID"
         );
+        // Only on a new playlist, so a cover that the user sets later stays. The playlist works
+        // without one, so an error must not stop the login.
+        let cover = self.http.put(format!("{}/playlists/{id}/images", self.api));
+        let cover = cover
+            .header(reqwest::header::CONTENT_TYPE, "image/jpeg")
+            .body(STANDARD.encode(COVER));
+        if let Err(e) = self.send(token, cover).await {
+            eprintln!("spotify: no cover on the playlist: {e:#}");
+        }
         Ok(id.into())
     }
 
@@ -393,7 +406,14 @@ impl Spotify {
         let reply = request.bearer_auth(token).send().await.map_err(no_answer)?;
         let status = reply.status();
         match status {
-            s if s.is_success() => return Ok(reply.json().await?),
+            s if s.is_success() => {
+                // The reply to a cover has no text.
+                let body = reply.bytes().await?;
+                if body.is_empty() {
+                    return Ok(Value::Null);
+                }
+                return Ok(serde_json::from_slice(&body)?);
+            }
             // A search text that Spotify can't read finds nothing. An error here would hold up
             // all later songs.
             StatusCode::BAD_REQUEST if reply.url().path().ends_with("/search") => {
@@ -858,7 +878,12 @@ mod tests {
                 let target = first.rsplit_once(' ').unwrap().0;
                 let (status, header, reply) = answer(target, &body);
                 seen.lock().unwrap().push(format!("{target} {body}"));
-                let reply = reply.to_string();
+                // Spotify sends no text with some replies, and not "null".
+                let reply = if reply.is_null() {
+                    String::new()
+                } else {
+                    reply.to_string()
+                };
                 write!(
                     &stream,
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{header}\
@@ -1006,6 +1031,7 @@ mod tests {
                 (200, "", json!({ "items": [{ "id": "old" }], "next": null }))
             }
             "POST /me/playlists" => (201, "", json!({ "id": "new" })),
+            "PUT /playlists/new/images" => (202, "", Value::Null),
             _ => (404, "", Value::Null),
         };
         let (spotify, log) = fake_spotify(answer);
@@ -1022,6 +1048,24 @@ mod tests {
         assert!(log[0].contains("grant_type=authorization_code&code=c&redirect_uri=http%3A%2F%2F"));
         assert!(log[0].contains("code_verifier=v"));
         assert!(log.iter().any(|l| l.contains(r#""public":false"#)));
+        // Each of the two new playlists gets the cover, and the old one keeps its own.
+        let covers: Vec<_> = log.iter().filter(|l| l.contains("/images")).collect();
+        assert_eq!(covers.len(), 2);
+        // "/9j/" is the start of a JPEG in base64.
+        assert!(covers[0].starts_with("PUT /playlists/new/images /9j/"));
+        assert!(covers[0].len() < 256 * 1024);
+    }
+
+    #[test]
+    fn a_login_works_if_spotify_refuses_the_cover() {
+        let (spotify, _) = fake_spotify(|target, _| match target {
+            "POST /api/token" => token(),
+            "POST /me/playlists" => (201, "", json!({ "id": "new" })),
+            _ => (403, "", Value::Null),
+        });
+        let login = spotify.log_in("id", "http://127.0.0.1:1/callback", "v", "c", &[]);
+        let login = tauri::async_runtime::block_on(login).unwrap();
+        assert_eq!(login.playlist, "new");
     }
 
     /// Writes to the real credential store of this PC, under its own name.
