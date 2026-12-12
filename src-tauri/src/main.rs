@@ -209,6 +209,10 @@ fn app_window(app: &App) -> tauri::Result<()> {
     // Windows `start_away` gives the title bar its colour.
     #[cfg(target_os = "macos")]
     let window = window.title_bar_style(tauri::TitleBarStyle::Transparent);
+    // wry moves the keyboard focus into each new webview, also in a hidden window. Windows then
+    // left the focus in the minimised window, so a start took the keyboard from the user's app.
+    #[cfg(windows)]
+    let window = window.focused(false);
     let ground = if cfg!(target_os = "macos") {
         ORANGE
     } else {
