@@ -62,7 +62,27 @@ You can change the hotkeys on the Settings tab.
 - **History:** each song found, one row for each song, with search and sort. The play button plays Apple's free clip of the song, so you can check the match.
 - **Favourites:** the songs with a heart.
 - **Apps:** what Tune listens to. "Only these apps" (the default) or "All apps except". The browsers and VLC start with a tick, and show only if you have them.
-- **Settings:** card time, corner, sensitivity, hotkeys, "Start with Windows" ("Start at login" on a Mac), an export of all songs to a CSV file (shown in Finder on a Mac), and **Quit Tune**.
+- **Settings:** card time, corner, sensitivity, hotkeys, the [Spotify](#spotify) playlist, "Start with Windows" ("Start at login" on a Mac), an export of all songs to a CSV file (shown in Finder on a Mac), and **Quit Tune**.
+
+## Spotify
+
+Tune can add your favourites, or all songs, to a private playlist "Tune" in your Spotify account. This is optional and off by default. It needs a client ID: a free ID that tells Spotify which app asks.
+
+**If somebody gives you a client ID,** ask them to add your name and the email of your Spotify account under **User Management** (step 4). Then go to step 5.
+
+**To make your own,** you need Spotify Premium:
+
+1. Log in at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and click **Create app**. Any name and description will do.
+2. As the **Redirect URI**, put `http://127.0.0.1:8697/callback`. Tick **Web API**, then save.
+3. Copy the **Client ID** from the app's settings. You do not need the client secret.
+4. To share the ID, add each person under **User Management**. Spotify permits five people and you.
+5. In Tune, open **Settings**, paste the client ID and click **Connect**. Log in on the page in your browser.
+
+Your earlier favourites go in too. If you un-heart a song, Tune takes it out of the playlist again (not with "All songs"). A song that you remove from History leaves the playlist too. If you delete the playlist, Tune makes it again with the next song. To stop that, click **Disconnect**.
+
+You can connect Tune on more than one device to the same Spotify account. All of them use the one playlist, and a song goes in once. You can change the playlist's name, but keep its description: Tune on a new device finds the playlist by it. History and Favourites stay on each device.
+
+A song with no clear match says "Not found on Spotify". To search again, remove its heart and add it again. Spotify ends the login after six months; click **Connect** again then.
 
 ## Privacy
 
@@ -73,7 +93,7 @@ You can change the hotkeys on the Settings tab.
 - **Memory only.** The audio is in a 12-second buffer in memory. Tune never writes it to disk.
 - **Always visible.** The ring is on the screen whenever Tune captures.
 
-Other requests: the cover of a found song, and Apple's clip when you click its button. Song details are in `%APPDATA%\Tune` on your PC (`~/Library/Application Support/Tune` on a Mac) and nowhere else.
+Other requests: the cover of a found song, and Apple's clip when you click its button. If you connect Spotify, the title and artist of the songs for your playlist go to Spotify, and your login is in Windows Credential Manager (the Keychain on a Mac). Song details are in `%APPDATA%\Tune` on your PC (`~/Library/Application Support/Tune` on a Mac) and nowhere else.
 
 ## Limits
 

@@ -92,6 +92,7 @@ export function SongList({ songs, query, first, fresh, preview, empty }: Props) 
               <div className="links">
                 <button onClick={() => open("spotify")}>Spotify</button>
                 <button onClick={() => open("youtube")}>YouTube</button>
+                {song.not_on_spotify && <span>Not found on Spotify</span>}
               </div>
             </div>
             <div className="when">

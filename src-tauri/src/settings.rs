@@ -42,6 +42,11 @@ pub struct Settings {
     pub key_identify: String,
     pub key_heart: String,
     pub key_pause: String,
+    /// The client ID of the user's Spotify app. It is public; the login itself is in the
+    /// system's credential store (DESIGN.md §5.7).
+    pub spotify_client_id: String,
+    /// Each song goes to the Spotify playlist, not only the favourites.
+    pub spotify_all: bool,
     /// The user has seen the first-run screen. Until then Tune starts paused.
     pub welcomed: bool,
 }
@@ -67,6 +72,8 @@ impl Default for Settings {
             key_identify: "Ctrl+Alt+I".into(),
             key_heart: "Ctrl+Alt+H".into(),
             key_pause: "Ctrl+Alt+M".into(),
+            spotify_client_id: String::new(),
+            spotify_all: false,
             welcomed: false,
         }
     }
@@ -113,6 +120,8 @@ impl Settings {
             0.5
         };
         self.card_secs = self.card_secs.clamp(2, 30);
+        self.spotify_client_id.retain(|c| c.is_ascii_alphanumeric());
+        self.spotify_client_id.truncate(64);
         // ponytail: two hotkeys with the same text stay as they are. The second one does
         // not register, and the log and the Settings tab say so.
         let default = Self::default();
@@ -159,7 +168,8 @@ mod tests {
     fn values_out_of_range_come_back_into_range() {
         let s: Settings = serde_json::from_str(
             r#"{ "mode": "except", "except": [" Discord.EXE ", "", "discord.exe"],
-                 "sensitivity": 7, "card_secs": 0, "corner": "top-left" }"#,
+                 "sensitivity": 7, "card_secs": 0, "corner": "top-left",
+                 "spotify_client_id": " 0a1B&x=\n" }"#,
         )
         .unwrap();
         let s = s.checked();
@@ -168,6 +178,7 @@ mod tests {
             (s.sensitivity, s.card_secs, s.corner),
             (0.8, 2, Corner::TopLeft)
         );
+        assert_eq!(s.spotify_client_id, "0a1Bx");
         // A field that the file doesn't have keeps its default.
         assert_eq!(s.only, Settings::default().only);
         // The defaults are in range and in order already.

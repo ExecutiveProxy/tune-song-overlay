@@ -20,7 +20,7 @@ Tune is a desktop app for Windows and macOS 14.2 or later (Tauri v2 + Rust + Rea
 5. **Ring visible whenever capture is running.** If capture is paused, a pause sign takes the place of the ring. Before the first-run screen is done, there is no overlay and no capture. The ring must never show while capture is off, and capture must never run without it.
 6. **The overlay must never take focus.** On Windows it uses `WS_EX_NOACTIVATE` and is non-focusable. On macOS it is a non-activating `NSPanel` that can't become key or main, and after creation it is shown, hidden and moved through AppKit only, never through Tauri window setters. Anything that could activate the overlay window is a bug.
 7. **Windows and macOS only.** Don't write Linux code. Keep platform code behind the `AudioSource` trait, in `overlay/{windows,macos}.rs` and in `platform.rs`. Code under `cfg(windows)` can't be compiled on a Mac, and code under `cfg(target_os = "macos")` can't be compiled on Windows, so change it with care and say which side you could not build.
-8. **No API keys, accounts or paid services.** Recognition uses Shazam via the SongRec approach. Don't add other recognition providers without asking.
+8. **No API keys, accounts or paid services.** Recognition uses Shazam via the SongRec approach. Don't add other recognition providers without asking. One exception (Adam, 2026-12-12): the optional Spotify playlist (`spotify.rs`, DESIGN.md §5.7). It is off until the user connects their own account with their own client ID. Tune must work fully without it, no client ID or secret goes into the code, and only titles and artists go out.
 
 ## Stack and conventions
 

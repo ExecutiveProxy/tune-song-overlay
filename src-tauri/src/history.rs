@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::recognise::Track;
@@ -12,7 +12,7 @@ use crate::recognise::Track;
 pub const DUPLICATE_MS: i64 = 10 * 60 * 1000;
 
 /// One entry per schema version. Add a new entry to change the schema; never edit an old one.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 5] = [
     "
     CREATE TABLE songs (
       track_key        TEXT PRIMARY KEY,
@@ -34,6 +34,20 @@ const MIGRATIONS: [&str; 2] = [
 ",
     "
     ALTER TABLE songs ADD COLUMN preview_url TEXT;
+",
+    "
+    ALTER TABLE songs ADD COLUMN spotify_playlist TEXT;
+    ALTER TABLE songs ADD COLUMN spotify_uri TEXT;
+",
+    "
+    ALTER TABLE songs ADD COLUMN spotify_remove INTEGER NOT NULL DEFAULT 0;
+",
+    "
+    CREATE TABLE spotify_gone (
+      playlist  TEXT NOT NULL,
+      uri       TEXT NOT NULL,
+      PRIMARY KEY (playlist, uri)
+    );
 ",
 ];
 
@@ -103,10 +117,14 @@ impl Songs {
         )
     }
 
-    /// Flips the heart and returns the new state. An unknown key is an error.
+    /// Flips the heart and returns the new state. An unknown key is an error. A song that Tune
+    /// did not find on Spotify is due again, so the user can ask for a second search this way.
+    /// An un-heart marks a song that is on Spotify: it must leave the playlist.
     pub fn toggle_favourite(&self, key: &str, now_ms: i64) -> rusqlite::Result<bool> {
         self.conn().query_row(
-            "UPDATE songs SET favourited_at = CASE WHEN favourited_at IS NULL THEN ?2 END
+            "UPDATE songs SET favourited_at = CASE WHEN favourited_at IS NULL THEN ?2 END,
+                    spotify_playlist = CASE WHEN spotify_uri IS NOT NULL THEN spotify_playlist END,
+                    spotify_remove = favourited_at IS NOT NULL AND spotify_uri IS NOT NULL
              WHERE track_key = ?1
              RETURNING favourited_at IS NOT NULL",
             params![key, now_ms],
@@ -133,7 +151,7 @@ impl Songs {
             .prepare(&format!(
                 "SELECT track_key, title, artist, album, art_path, last_source_app,
                         first_found_at, last_found_at, times_found, favourited_at IS NOT NULL,
-                        preview_url
+                        preview_url, spotify_playlist IS NOT NULL AND spotify_uri IS NULL
                  FROM songs
                  WHERE ?1 = '' OR instr(lower(title), lower(?1)) OR instr(lower(artist), lower(?1))
                     OR instr(lower(album), lower(?1)) OR instr(lower(last_source_app), lower(?1))
@@ -152,6 +170,7 @@ impl Songs {
                     times_found: r.get(8)?,
                     favourite: r.get(9)?,
                     preview: r.get(10)?,
+                    not_on_spotify: r.get(11)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -167,13 +186,24 @@ impl Songs {
         })
     }
 
-    /// Removes a song and returns the path of its cached cover, if it has one.
+    /// Removes a song and returns the path of its cached cover, if it has one. `spotify_gone`
+    /// keeps its Spotify track until the track is out of the playlist too.
     pub fn remove(&self, key: &str) -> rusqlite::Result<Option<String>> {
-        self.conn().query_row(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO spotify_gone
+             SELECT spotify_playlist, spotify_uri FROM songs
+             WHERE track_key = ?1 AND spotify_playlist IS NOT NULL AND spotify_uri IS NOT NULL",
+            [key],
+        )?;
+        let cover = tx.query_row(
             "DELETE FROM songs WHERE track_key = ?1 RETURNING art_path",
             [key],
             |row| row.get(0),
-        )
+        )?;
+        tx.commit()?;
+        Ok(cover)
     }
 
     pub fn set_art(&self, key: &str, path: &str) -> rusqlite::Result<()> {
@@ -189,6 +219,117 @@ impl Songs {
         self.conn()
             .prepare("SELECT track_key, art_url FROM songs WHERE art_path IS NULL AND art_url IS NOT NULL")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+
+    /// The next song that Tune did not handle yet for this Spotify playlist, oldest first:
+    /// (key, title, artist). Only favourites, or all songs. A new playlist has a new ID, so
+    /// each song is due again for it.
+    pub fn next_for_spotify(
+        &self,
+        playlist: &str,
+        all: bool,
+    ) -> rusqlite::Result<Option<(String, String, String)>> {
+        self.conn()
+            .query_row(
+                "SELECT track_key, title, artist FROM songs
+                 WHERE (?2 OR favourited_at IS NOT NULL) AND spotify_playlist IS NOT ?1
+                 ORDER BY ifnull(favourited_at, first_found_at) LIMIT 1",
+                params![playlist, all],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+    }
+
+    /// Tune handled this song for this playlist. No `uri`: Spotify has no match. `all` as in
+    /// `next_for_spotify`: without it, a song that lost its heart in the meantime must leave.
+    pub fn set_spotify(
+        &self,
+        key: &str,
+        playlist: &str,
+        uri: Option<&str>,
+        all: bool,
+    ) -> rusqlite::Result<()> {
+        let conn = self.conn();
+        let rows = conn.execute(
+            "UPDATE songs SET spotify_playlist = ?2, spotify_uri = ?3,
+                    spotify_remove = ?3 IS NOT NULL AND NOT ?4 AND favourited_at IS NULL
+             WHERE track_key = ?1",
+            params![key, playlist, uri, all],
+        )?;
+        if let (0, Some(uri)) = (rows, uri) {
+            // The user removed the song from the history while Tune added it.
+            conn.execute(
+                "INSERT OR IGNORE INTO spotify_gone VALUES (?1, ?2)",
+                [playlist, uri],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The next song that must leave this playlist, because the user took its heart away:
+    /// (key, URI). No URI: a different favourite is the same track, so the track stays.
+    pub fn next_to_remove(
+        &self,
+        playlist: &str,
+    ) -> rusqlite::Result<Option<(String, Option<String>)>> {
+        self.conn()
+            .query_row(
+                "SELECT track_key, CASE WHEN NOT EXISTS (
+                            SELECT 1 FROM songs AS other
+                            WHERE other.spotify_uri = songs.spotify_uri
+                              AND other.favourited_at IS NOT NULL
+                        ) THEN spotify_uri END
+                 FROM songs WHERE spotify_remove AND spotify_playlist = ?1 LIMIT 1",
+                [playlist],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// The next track of a song that the user removed from the history: its URI, and if it
+    /// stays in this playlist because a different song of the history is the same track.
+    pub fn next_gone(&self, playlist: &str) -> rusqlite::Result<Option<(String, bool)>> {
+        self.conn()
+            .query_row(
+                "SELECT uri, EXISTS (
+                            SELECT 1 FROM songs
+                            WHERE spotify_uri = uri AND spotify_playlist = playlist
+                              AND NOT spotify_remove
+                        )
+                 FROM spotify_gone WHERE playlist = ?1 LIMIT 1",
+                [playlist],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Tune handled this track of `next_gone`.
+    pub fn forget_gone(&self, playlist: &str, uri: &str) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "DELETE FROM spotify_gone WHERE playlist = ?1 AND uri = ?2",
+            [playlist, uri],
+        )?;
+        Ok(())
+    }
+
+    /// The song is not in the playlist any more. A new heart makes it due again.
+    pub fn removed_from_spotify(&self, key: &str) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE songs SET spotify_playlist = NULL, spotify_uri = NULL, spotify_remove = 0
+             WHERE track_key = ?1",
+            [key],
+        )?;
+        Ok(())
+    }
+
+    /// The IDs of the Spotify playlists that Tune used, so a new login finds its own again.
+    pub fn spotify_playlists(&self) -> rusqlite::Result<Vec<String>> {
+        self.conn()
+            .prepare(
+                "SELECT DISTINCT spotify_playlist FROM songs WHERE spotify_playlist IS NOT NULL",
+            )?
+            .query_map([], |r| r.get(0))?
             .collect()
     }
 
@@ -234,6 +375,8 @@ pub struct Song {
     pub favourite: bool,
     /// The URL of Apple's clip of the song.
     pub preview: Option<String>,
+    /// Tune looked for the song on Spotify and found no match.
+    pub not_on_spotify: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -471,6 +614,104 @@ mod tests {
             .unwrap();
         assert_eq!(clip(&songs).as_deref(), Some("https://a/1.m4a"));
         assert_eq!(row(&songs).3, 1);
+    }
+
+    #[test]
+    fn each_song_goes_to_a_spotify_playlist_once() {
+        let songs = three_songs(); // "3" is the one favourite
+        let next = |playlist, all| {
+            let song = songs.next_for_spotify(playlist, all).unwrap();
+            song.map(|(key, _, _)| key)
+        };
+        assert_eq!(next("p1", false).as_deref(), Some("3"));
+        songs.set_spotify("3", "p1", Some("uri:3"), false).unwrap();
+        assert_eq!(next("p1", false), None);
+        // A heart that goes and comes back does not add the song again.
+        songs.toggle_favourite("3", 5 * MIN).unwrap();
+        songs.toggle_favourite("3", 6 * MIN).unwrap();
+        assert_eq!(next("p1", false), None);
+        assert_eq!(songs.next_to_remove("p1").unwrap(), None);
+
+        // All songs: oldest first, and a song with no match is done too.
+        assert_eq!(next("p1", true).as_deref(), Some("1"));
+        songs.set_spotify("1", "p1", None, true).unwrap();
+        assert_eq!(next("p1", true).as_deref(), Some("2"));
+        let list = songs.list("", "title").unwrap().songs;
+        let missing: Vec<_> = list.iter().map(|s| s.not_on_spotify).collect();
+        assert_eq!(missing, [false, true, false]); // 3, 1, 2
+
+        // A heart on a song with no match asks for a second search.
+        songs.set_spotify("2", "p1", Some("uri:2"), true).unwrap();
+        assert_eq!(next("p1", true), None);
+        songs.toggle_favourite("1", 7 * MIN).unwrap();
+        assert_eq!(next("p1", false).as_deref(), Some("1"));
+        assert!(!songs.list("dreams", "last").unwrap().songs[0].not_on_spotify);
+
+        // A different playlist (a different account) gets all of it.
+        assert_eq!(next("p2", false).as_deref(), Some("3"));
+        assert_eq!(songs.spotify_playlists().unwrap(), ["p1"]);
+    }
+
+    #[test]
+    fn a_song_that_loses_its_heart_must_leave_the_playlist() {
+        let songs = three_songs(); // "3" is the one favourite
+        let remove = || songs.next_to_remove("p1").unwrap();
+        songs.set_spotify("3", "p1", Some("uri:3"), false).unwrap();
+        assert_eq!(remove(), None);
+        songs.toggle_favourite("3", 5 * MIN).unwrap();
+        assert_eq!(remove(), Some(("3".into(), Some("uri:3".into()))));
+        assert_eq!(songs.next_to_remove("p2").unwrap(), None);
+        songs.removed_from_spotify("3").unwrap();
+        assert_eq!(remove(), None);
+        // A new heart puts it in again.
+        songs.toggle_favourite("3", 6 * MIN).unwrap();
+        let next = songs.next_for_spotify("p1", false).unwrap().unwrap();
+        assert_eq!(next.0, "3");
+
+        // The user took the heart away while Tune added the song.
+        songs.toggle_favourite("3", 7 * MIN).unwrap();
+        songs.set_spotify("3", "p1", Some("uri:3"), false).unwrap();
+        assert!(remove().is_some());
+        songs.removed_from_spotify("3").unwrap();
+
+        // "All songs" put in two songs with no heart. They stay, also after a change to
+        // "Favourites": the user took no heart away.
+        songs.set_spotify("1", "p1", Some("uri:x"), true).unwrap();
+        songs.set_spotify("2", "p1", Some("uri:x"), true).unwrap();
+        assert_eq!(remove(), None);
+        // Two Shazam keys for one track: it stays while one of them has a heart.
+        songs.toggle_favourite("1", 8 * MIN).unwrap();
+        songs.toggle_favourite("2", 8 * MIN).unwrap();
+        songs.toggle_favourite("2", 9 * MIN).unwrap();
+        assert_eq!(remove(), Some(("2".into(), None)));
+    }
+
+    #[test]
+    fn a_song_that_goes_from_the_history_must_leave_the_playlist() {
+        let songs = three_songs();
+        let gone = || songs.next_gone("p1").unwrap();
+        // Not in a playlist, and not on Spotify: nothing to take out.
+        songs.remove("2").unwrap();
+        songs.set_spotify("1", "p1", None, true).unwrap();
+        songs.remove("1").unwrap();
+        assert_eq!(gone(), None);
+
+        songs.set_spotify("3", "p1", Some("uri:3"), false).unwrap();
+        songs.remove("3").unwrap();
+        assert_eq!(gone(), Some(("uri:3".into(), false)));
+        assert_eq!(songs.next_gone("p2").unwrap(), None);
+        songs.forget_gone("p1", "uri:3").unwrap();
+        assert_eq!(gone(), None);
+
+        // The user removed the song while Tune added it.
+        songs.set_spotify("3", "p1", Some("uri:3"), false).unwrap();
+        assert_eq!(gone(), Some(("uri:3".into(), false)));
+        // A different Shazam key for the same track is in the playlist: the track stays.
+        songs.found(&track(), None, 0).unwrap();
+        songs
+            .set_spotify("40333609", "p1", Some("uri:3"), true)
+            .unwrap();
+        assert_eq!(gone(), Some(("uri:3".into(), true)));
     }
 
     #[test]

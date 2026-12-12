@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Save, Settings } from "./App";
 import { AUTOSTART } from "./platform";
+import { Spotify } from "./Spotify";
 
 const CORNERS = [
   ["bottom-right", "Bottom right"],
@@ -202,6 +203,7 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
           onChange={(e) => autostart.set(e.target.checked)}
         />
       </label>
+      <Spotify settings={settings} save={save} />
       <div className="field">
         <span>
           History<small>{exported || "All songs, as a file for a spreadsheet"}</small>
