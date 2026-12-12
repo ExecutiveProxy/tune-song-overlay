@@ -132,7 +132,7 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
         <span>
           {AUTOSTART}
           <small role="status">
-            {autostart.error || "Tune automatically starts when you turn your device on"}
+            {autostart.error || "Tune automatically starts when you turn on your device"}
           </small>
         </span>
         <input
