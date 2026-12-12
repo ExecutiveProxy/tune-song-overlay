@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Song } from "./App";
-import { appName, hue } from "./names";
+import { Clip, Heart, Note } from "./icons";
+import { appName, band } from "./names";
 import type { Preview } from "./usePreview";
 
 const DAY = 864e5;
@@ -32,45 +33,6 @@ function Mark({ text, query }: { text: string; query: string }) {
   return [...parts, text.slice(at)];
 }
 
-const HEART = (
-  <svg viewBox="0 0 24 24">
-    <path d="M12 20.5s-7.3-4.5-9.3-8.9C1.3 8.4 3.2 4.6 6.9 4.6c2.1 0 3.6 1.1 5.1 2.9 1.5-1.8 3-2.9 5.1-2.9 3.7 0 5.6 3.8 4.2 7-2 4.4-9.3 8.9-9.3 8.9z" />
-  </svg>
-);
-
-const PLAY = (
-  <svg className="glyph" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M4 2.2v11.6a.6.6 0 0 0 .92.5l9-5.8a.6.6 0 0 0 0-1L4.92 1.7a.6.6 0 0 0-.92.5z" />
-  </svg>
-);
-const STOP = (
-  <svg className="glyph" viewBox="0 0 16 16" aria-hidden="true">
-    <rect x="3" y="3" width="10" height="10" rx="1.6" />
-  </svg>
-);
-
-/** The progress ring round the clip control. It reads the position each frame and writes
-    it to its own circle, so the list does not render again while a clip plays. */
-function Ring({ progress }: { progress: () => number }) {
-  const bar = useRef<SVGCircleElement>(null);
-  useEffect(() => {
-    let frame = 0;
-    const draw = () => {
-      if (bar.current) bar.current.style.strokeDashoffset = String(1 - progress());
-      frame = requestAnimationFrame(draw);
-    };
-    draw();
-    return () => cancelAnimationFrame(frame);
-  }, [progress]);
-  const circle = { cx: 14, cy: 14, r: 12 };
-  return (
-    <svg className="ring" viewBox="0 0 28 28" aria-hidden="true">
-      <circle className="track" {...circle} />
-      <circle className="bar" ref={bar} {...circle} pathLength={1} strokeDasharray={1} />
-    </svg>
-  );
-}
-
 type Props = {
   songs: Song[];
   query: string;
@@ -90,7 +52,6 @@ export function SongList({ songs, query, first, fresh, preview, empty }: Props) 
     <ul className="list">
       {songs.map((song) => {
         const [day, time] = when(first ? song.first_found_at : song.last_found_at);
-        const h = hue(song.title + song.artist);
         const open = (site: string) =>
           void invoke("open_search", { site, query: `${song.artist} ${song.title}` });
         const plays = song.key === preview.playing;
@@ -103,12 +64,8 @@ export function SongList({ songs, query, first, fresh, preview, empty }: Props) 
               setRemoving(song.key);
             }}
           >
-            <div
-              className={`art${song.art ? " cover" : ""}`}
-              style={{
-                background: `linear-gradient(135deg,hsl(${h} 70% 58%),hsl(${(h + 70) % 360} 55% 32%))`,
-              }}
-            >
+            <div className="art" style={{ background: band(song.title + song.artist) }}>
+              <Note />
               {song.art && (
                 <img
                   src={convertFileSrc(song.art)}
@@ -151,8 +108,7 @@ export function SongList({ songs, query, first, fresh, preview, empty }: Props) 
                   aria-label={plays ? "Stop the clip" : `Play a clip of ${song.title}`}
                   onClick={() => preview.toggle(song)}
                 >
-                  {plays ? STOP : PLAY}
-                  {plays && <Ring progress={preview.progress} />}
+                  <Clip progress={plays ? preview.progress : null} />
                 </button>
               ) : (
                 // A song with no clip: the empty place keeps the hearts in line.
@@ -164,7 +120,7 @@ export function SongList({ songs, query, first, fresh, preview, empty }: Props) 
                 aria-label={song.favourite ? "Remove from Favourites" : "Add to Favourites"}
                 onClick={() => void invoke("toggle_favourite", { key: song.key })}
               >
-                {HEART}
+                <Heart on={song.favourite} />
               </button>
             </div>
             {removing === song.key && (

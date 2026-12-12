@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Save, Settings } from "./App";
-import { AUTOSTART, TRAY } from "./platform";
+import { AUTOSTART } from "./platform";
 
 const CORNERS = [
   ["bottom-right", "Bottom right"],
@@ -48,6 +48,30 @@ export function useAutostart() {
   return { on, set, error };
 }
 
+/** A slider. The CSS fills its track up to `--at`. */
+function Range({
+  value,
+  set,
+  ...range
+}: {
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  set: (value: number) => void;
+}) {
+  const at = (value - range.min) / (range.max - range.min);
+  return (
+    <input
+      type="range"
+      {...range}
+      value={value}
+      style={{ "--at": at } as React.CSSProperties}
+      onChange={(e) => set(+e.target.value)}
+    />
+  );
+}
+
 function Keys({ parts }: { parts: string[] }) {
   return parts.map((part, i) => (
     <span key={part}>
@@ -91,18 +115,18 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
         <span>
           Card time<small>How long a song card stays</small>
         </span>
-        <input
-          type="range"
+        <Range
           min={2}
           max={15}
+          step={1}
           value={settings.card_secs}
-          onChange={(e) => save({ card_secs: +e.target.value })}
+          set={(card_secs) => save({ card_secs })}
         />
         <output>{settings.card_secs} s</output>
       </label>
       <label className="field">
         <span>
-          Corner<small>Where the indicator and the card sit</small>
+          Corner<small>Where the ring and the card sit</small>
         </span>
         <select
           value={settings.corner}
@@ -119,13 +143,12 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
         <span>
           Sensitivity<small>Higher finds quiet music, but can take other sound for music</small>
         </span>
-        <input
-          type="range"
+        <Range
           min={0.2}
           max={0.8}
           step={0.05}
           value={settings.sensitivity}
-          onChange={(e) => save({ sensitivity: +e.target.value })}
+          set={(sensitivity) => save({ sensitivity })}
         />
         <output>{Math.round(settings.sensitivity * 100)}%</output>
       </label>
@@ -170,7 +193,7 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
         <span>
           {AUTOSTART}
           <small role="status">
-            {autostart.error || `Tune starts in the ${TRAY}, with no window`}
+            {autostart.error || "Tune starts with no window, only the ring"}
           </small>
         </span>
         <input
@@ -193,6 +216,14 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
           }
         >
           Export to CSV
+        </button>
+      </div>
+      <div className="field">
+        <span>
+          Quit<small>Closing this window only puts it away, and Tune goes on</small>
+        </span>
+        <button className="btn" onClick={() => void invoke("quit")}>
+          Quit Tune
         </button>
       </div>
     </div>
