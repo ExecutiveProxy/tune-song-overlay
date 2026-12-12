@@ -23,6 +23,8 @@ export type Song = {
   favourite: boolean;
   /** The URL of Apple's clip of the song. */
   preview: string | null;
+  /** Tune looked for the song on Spotify and found no match. */
+  not_on_spotify: boolean;
 };
 /** `settings.json`, as Rust keeps it. */
 export type Settings = {
@@ -36,6 +38,9 @@ export type Settings = {
   key_identify: string;
   key_heart: string;
   key_pause: string;
+  spotify_client_id: string;
+  /** Each song goes to the Spotify playlist, not only the favourites. */
+  spotify_all: boolean;
   /** The first-run screen is done. Only `finish_welcome` sets it. */
   welcomed: boolean;
 };

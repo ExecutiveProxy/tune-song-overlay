@@ -320,7 +320,8 @@ mark {
   gap: 12px;
   margin-top: 2px;
 }
-.links button {
+.links button,
+.links span {
   background: none;
   padding: 0;
   font-size: 12.5px;
@@ -699,6 +700,24 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .hotkeys .dead {
   color: var(--warn);
+}
+
+.spotify {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.spotify input {
+  width: 19em;
+  height: 36px;
+  background: var(--sand);
+  border: 0;
+  padding: 0 10px;
+  font-size: 14px;
+}
+.spotify input::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 
 /* ---------- First run (M6) ---------- */

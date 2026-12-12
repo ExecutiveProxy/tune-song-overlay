@@ -24,7 +24,11 @@ anyhow = "1"
 ringbuf = "0.5.2"
 # Shazam client (M2). native-tls is the system's own TLS (schannel on Windows, Security.framework
 # on macOS), so there is no C build.
-reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json", "form"] }
+# The Spotify login (DESIGN.md §5.7). keyring keeps its token in Windows Credential Manager or
+# the macOS Keychain, not in a file. Tauri already compiles sha2; the login needs a SHA-256.
+keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
+sha2 = "0.10"
 # FFT for the Shazam signature.
 rustfft = "6.4.1"
 # Tauri already compiles serde too. The settings file and the command replies use it (M5).

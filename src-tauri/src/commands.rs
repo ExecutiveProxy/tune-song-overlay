@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::audio::{AppInfo, AudioSource, CALL_APPS, DEFAULT_APPS};
 use crate::history::{List, Songs};
 use crate::settings::Settings;
-use crate::{now_ms, overlay, platform, Capture};
+use crate::{now_ms, overlay, platform, spotify, Capture};
 
 /// Flips the heart of a song and returns the new state.
 #[tauri::command]
@@ -16,6 +16,7 @@ pub fn toggle_favourite(app: AppHandle, songs: State<Songs>, key: String) -> Res
         .toggle_favourite(&key, now_ms())
         .map_err(|e| e.to_string())?;
     let _ = app.emit("songs-changed", ());
+    spotify::wake(&app);
     Ok(favourite)
 }
 
@@ -192,6 +193,30 @@ pub fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
         Err(e) if now != on => Err(e.to_string()),
         _ => Ok(now),
     }
+}
+
+/// Tune's connection to Spotify, for the Settings tab (DESIGN.md §5.7).
+#[tauri::command]
+pub fn spotify_status(app: AppHandle) -> spotify::Status {
+    spotify::status(&app)
+}
+
+/// Logs in to Spotify in the browser, with the client ID from the settings. It returns when
+/// the user is done there, when `disconnect_spotify` stops it, or after 5 minutes.
+#[tauri::command]
+pub async fn connect_spotify(app: AppHandle) -> Result<(), String> {
+    spotify::connect(&app).await.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn disconnect_spotify(app: AppHandle) -> Result<(), String> {
+    spotify::disconnect(&app).map_err(|e| format!("{e:#}"))
+}
+
+/// Opens the part of the README that says how to get a client ID.
+#[tauri::command]
+pub fn spotify_help() -> Result<(), String> {
+    platform::open_url("https://github.com/nipsey-cosmo/tune-song-overlay#spotify")
 }
 
 /// The hotkeys that are not registered, because a different app owns them.

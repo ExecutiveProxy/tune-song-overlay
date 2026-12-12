@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::recognise::Track;
@@ -12,7 +12,7 @@ use crate::recognise::Track;
 pub const DUPLICATE_MS: i64 = 10 * 60 * 1000;
 
 /// One entry per schema version. Add a new entry to change the schema; never edit an old one.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     "
     CREATE TABLE songs (
       track_key        TEXT PRIMARY KEY,
@@ -34,6 +34,10 @@ const MIGRATIONS: [&str; 2] = [
 ",
     "
     ALTER TABLE songs ADD COLUMN preview_url TEXT;
+",
+    "
+    ALTER TABLE songs ADD COLUMN spotify_playlist TEXT;
+    ALTER TABLE songs ADD COLUMN spotify_uri TEXT;
 ",
 ];
 
@@ -133,7 +137,7 @@ impl Songs {
             .prepare(&format!(
                 "SELECT track_key, title, artist, album, art_path, last_source_app,
                         first_found_at, last_found_at, times_found, favourited_at IS NOT NULL,
-                        preview_url
+                        preview_url, spotify_playlist IS NOT NULL AND spotify_uri IS NULL
                  FROM songs
                  WHERE ?1 = '' OR instr(lower(title), lower(?1)) OR instr(lower(artist), lower(?1))
                     OR instr(lower(album), lower(?1)) OR instr(lower(last_source_app), lower(?1))
@@ -152,6 +156,7 @@ impl Songs {
                     times_found: r.get(8)?,
                     favourite: r.get(9)?,
                     preview: r.get(10)?,
+                    not_on_spotify: r.get(11)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -189,6 +194,59 @@ impl Songs {
         self.conn()
             .prepare("SELECT track_key, art_url FROM songs WHERE art_path IS NULL AND art_url IS NOT NULL")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+
+    /// The next song that Tune did not handle yet for this Spotify playlist, oldest first:
+    /// (key, title, artist). Only favourites, or all songs. A new playlist has a new ID, so
+    /// each song is due again for it.
+    pub fn next_for_spotify(
+        &self,
+        playlist: &str,
+        all: bool,
+    ) -> rusqlite::Result<Option<(String, String, String)>> {
+        self.conn()
+            .query_row(
+                "SELECT track_key, title, artist FROM songs
+                 WHERE (?2 OR favourited_at IS NOT NULL) AND spotify_playlist IS NOT ?1
+                 ORDER BY ifnull(favourited_at, first_found_at) LIMIT 1",
+                params![playlist, all],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+    }
+
+    /// Tune handled this song for this playlist. No `uri`: Spotify has no match.
+    pub fn set_spotify(
+        &self,
+        key: &str,
+        playlist: &str,
+        uri: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE songs SET spotify_playlist = ?2, spotify_uri = ?3 WHERE track_key = ?1",
+            params![key, playlist, uri],
+        )?;
+        Ok(())
+    }
+
+    /// A song of the history put this Spotify track in the playlist already. Shazam can have
+    /// two keys for one song.
+    pub fn in_playlist(&self, playlist: &str, uri: &str) -> rusqlite::Result<bool> {
+        self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM songs WHERE spotify_playlist = ?1 AND spotify_uri = ?2)",
+            [playlist, uri],
+            |r| r.get(0),
+        )
+    }
+
+    /// The IDs of the Spotify playlists that Tune used, so a new login finds its own again.
+    pub fn spotify_playlists(&self) -> rusqlite::Result<Vec<String>> {
+        self.conn()
+            .prepare(
+                "SELECT DISTINCT spotify_playlist FROM songs WHERE spotify_playlist IS NOT NULL",
+            )?
+            .query_map([], |r| r.get(0))?
             .collect()
     }
 
@@ -234,6 +292,8 @@ pub struct Song {
     pub favourite: bool,
     /// The URL of Apple's clip of the song.
     pub preview: Option<String>,
+    /// Tune looked for the song on Spotify and found no match.
+    pub not_on_spotify: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -471,6 +531,36 @@ mod tests {
             .unwrap();
         assert_eq!(clip(&songs).as_deref(), Some("https://a/1.m4a"));
         assert_eq!(row(&songs).3, 1);
+    }
+
+    #[test]
+    fn each_song_goes_to_a_spotify_playlist_once() {
+        let songs = three_songs(); // "3" is the one favourite
+        let next = |playlist, all| {
+            let song = songs.next_for_spotify(playlist, all).unwrap();
+            song.map(|(key, _, _)| key)
+        };
+        assert_eq!(next("p1", false).as_deref(), Some("3"));
+        songs.set_spotify("3", "p1", Some("uri:3")).unwrap();
+        assert_eq!(next("p1", false), None);
+        // A heart that goes and comes back does not add the song again.
+        songs.toggle_favourite("3", 5 * MIN).unwrap();
+        songs.toggle_favourite("3", 6 * MIN).unwrap();
+        assert_eq!(next("p1", false), None);
+
+        // All songs: oldest first, and a song with no match is done too.
+        assert_eq!(next("p1", true).as_deref(), Some("1"));
+        songs.set_spotify("1", "p1", None).unwrap();
+        assert_eq!(next("p1", true).as_deref(), Some("2"));
+        let list = songs.list("", "title").unwrap().songs;
+        let missing: Vec<_> = list.iter().map(|s| s.not_on_spotify).collect();
+        assert_eq!(missing, [false, true, false]); // 3, 1, 2
+
+        assert!(songs.in_playlist("p1", "uri:3").unwrap());
+        assert!(!songs.in_playlist("p2", "uri:3").unwrap());
+        // A different playlist (a different account) gets all of it.
+        assert_eq!(next("p2", false).as_deref(), Some("3"));
+        assert_eq!(songs.spotify_playlists().unwrap(), ["p1"]);
     }
 
     #[test]

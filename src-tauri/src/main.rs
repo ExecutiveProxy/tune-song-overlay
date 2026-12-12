@@ -11,6 +11,7 @@ mod overlay;
 mod platform;
 mod recognise;
 mod settings;
+mod spotify;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,7 +99,11 @@ fn main() {
             commands::dead_hotkeys,
             commands::finish_welcome,
             commands::get_autostart,
-            commands::set_autostart
+            commands::set_autostart,
+            commands::spotify_status,
+            commands::connect_spotify,
+            commands::disconnect_spotify,
+            commands::spotify_help
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -176,6 +181,7 @@ fn start(app: &App) -> anyhow::Result<()> {
         eprintln!("hotkeys: couldn't register: {e:#}");
     }
     log_apps(app.handle());
+    spotify::start(app.handle())?;
     // The first run starts paused, on the first-run screen. Its button starts capture.
     set_paused(app.handle(), !welcomed);
     if !welcomed {
@@ -260,6 +266,9 @@ fn apply_settings(app: &AppHandle, new: Settings) -> anyhow::Result<Settings> {
     if new.selection() != old.selection() && !overlay::is_paused() {
         // Starts capture again, with the new apps.
         set_paused(app, false);
+    }
+    if new.spotify_all != old.spotify_all {
+        spotify::wake(app);
     }
     // The overlay reads the corner and the card time.
     let _ = app.emit("settings-changed", &new);
@@ -549,6 +558,7 @@ fn found(app: &AppHandle, track: &Track, source_app: Option<&str>) {
     show_card(app, track, favourite, true);
     // The app window loads its list again, and the row of this song flashes.
     let _ = app.emit("songs-changed", &track.key);
+    spotify::wake(app);
     if let Some(url) = track.art_url.clone() {
         let (app, key) = (app.clone(), track.key.clone());
         tauri::async_runtime::spawn(async move { cache_art(&app, &key, &url).await });
@@ -579,6 +589,7 @@ fn heart_last(app: &AppHandle) {
         Ok(favourite) => {
             show_card(app, &track, favourite, false);
             let _ = app.emit("songs-changed", ());
+            spotify::wake(app);
         }
         // The user removed the song from the history.
         Err(e) => eprintln!("heart: \"{}\": {e}", track.title),
