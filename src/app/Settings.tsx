@@ -112,19 +112,7 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
 
   return (
     <div className="settings">
-      <label className="field">
-        <span>
-          Card time<small>How long a song card stays</small>
-        </span>
-        <Range
-          min={2}
-          max={15}
-          step={1}
-          value={settings.card_secs}
-          set={(card_secs) => save({ card_secs })}
-        />
-        <output>{settings.card_secs} s</output>
-      </label>
+      <Spotify settings={settings} save={save} />
       <label className="field">
         <span>
           Corner<small>Where the ring and the card sit</small>
@@ -139,19 +127,6 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
             </option>
           ))}
         </select>
-      </label>
-      <label className="field">
-        <span>
-          Sensitivity<small>Higher finds quiet music, but can take other sound for music</small>
-        </span>
-        <Range
-          min={0.2}
-          max={0.8}
-          step={0.05}
-          value={settings.sensitivity}
-          set={(sensitivity) => save({ sensitivity })}
-        />
-        <output>{Math.round(settings.sensitivity * 100)}%</output>
       </label>
       <div className="field">
         <span>
@@ -203,7 +178,6 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
           onChange={(e) => autostart.set(e.target.checked)}
         />
       </label>
-      <Spotify settings={settings} save={save} />
       <div className="field">
         <span>
           History<small>{exported || "All songs, as a file for a spreadsheet"}</small>
@@ -228,6 +202,35 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
           Quit Tune
         </button>
       </div>
+      <details className="advanced">
+        <summary>Advanced settings</summary>
+        <label className="field">
+          <span>
+            Card time<small>How long a song card stays</small>
+          </span>
+          <Range
+            min={2}
+            max={15}
+            step={1}
+            value={settings.card_secs}
+            set={(card_secs) => save({ card_secs })}
+          />
+          <output>{settings.card_secs} s</output>
+        </label>
+        <label className="field">
+          <span>
+            Sensitivity<small>Higher finds quiet music, but can take other sound for music</small>
+          </span>
+          <Range
+            min={0.2}
+            max={0.8}
+            step={0.05}
+            value={settings.sensitivity}
+            set={(sensitivity) => save({ sensitivity })}
+          />
+          <output>{Math.round(settings.sensitivity * 100)}%</output>
+        </label>
+      </details>
     </div>
   );
 }

@@ -213,10 +213,10 @@ pub fn disconnect_spotify(app: AppHandle) -> Result<(), String> {
     spotify::disconnect(&app).map_err(|e| format!("{e:#}"))
 }
 
-/// Opens the part of the README that says how to get a client ID.
+/// Opens the page where the user makes a client ID. The steps are in the Settings tab.
 #[tauri::command]
-pub fn spotify_help() -> Result<(), String> {
-    platform::open_url("https://github.com/nipsey-cosmo/tune-song-overlay#spotify")
+pub fn open_spotify_dashboard() -> Result<(), String> {
+    platform::open_url("https://developer.spotify.com/dashboard")
 }
 
 /// The hotkeys that are not registered, because a different app owns them.

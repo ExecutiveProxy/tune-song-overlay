@@ -62,7 +62,7 @@ You can change the hotkeys on the Settings tab.
 - **History:** each song found, one row for each song, with search and sort. The play button plays Apple's free clip of the song, so you can check the match.
 - **Favourites:** the songs with a heart.
 - **Apps:** what Tune listens to. "Only these apps" (the default) or "All apps except". The browsers and VLC start with a tick, and show only if you have them.
-- **Settings:** card time, corner, sensitivity, hotkeys, the [Spotify](#spotify) playlist, "Start with Windows" ("Start at login" on a Mac), an export of all songs to a CSV file (shown in Finder on a Mac), and **Quit Tune**.
+- **Settings:** the [Spotify](#spotify) playlist, corner, hotkeys, "Start with Windows" ("Start at login" on a Mac), an export of all songs to a CSV file (shown in Finder on a Mac), and **Quit Tune**. Card time and sensitivity are under **Advanced settings**.
 
 ## Spotify
 

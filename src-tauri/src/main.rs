@@ -103,7 +103,7 @@ fn main() {
             commands::spotify_status,
             commands::connect_spotify,
             commands::disconnect_spotify,
-            commands::spotify_help
+            commands::open_spotify_dashboard
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
