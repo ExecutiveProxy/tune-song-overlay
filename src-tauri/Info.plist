@@ -4,7 +4,5 @@
 <dict>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Tune listens to the sound of the apps you pick to identify songs. It never uses the microphone.</string>
-	<key>LSUIElement</key>
-	<true/>
 </dict>
 </plist>

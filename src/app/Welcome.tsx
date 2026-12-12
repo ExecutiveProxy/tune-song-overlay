@@ -2,35 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Save, Settings } from "./App";
 import { Apps } from "./Apps";
-import { AUTOSTART, COMPUTER, TRAY } from "./platform";
+import { Clock, Speaker, TuneRing, Waves } from "./icons";
+import { AUTOSTART, COMPUTER } from "./platform";
 import { useAutostart } from "./Settings";
 
 const FACTS = [
   [
-    <>
-      <path d="M4 9v6h4l5 4V5L8 9H4z" />
-      <path d="M16.5 8.5a5 5 0 0 1 0 7" />
-    </>,
+    Speaker,
     "Only the apps you tick",
     "Tune hears the sound that those apps play. It never opens the microphone.",
   ],
   [
-    <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" />,
+    Waves,
     "Only a fingerprint goes out",
     `Tune sends a small fingerprint of the music to Shazam. The audio stays on this ${COMPUTER}.`,
   ],
+  [Clock, "No audio on disk", "The last 12 seconds stay in memory, then they are gone."],
   [
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
-    </>,
-    "No audio on disk",
-    "The last 12 seconds stay in memory, then they are gone.",
-  ],
-  [
-    <circle cx="12" cy="12" r="8" />,
+    TuneRing,
     "The ring shows when Tune listens",
-    "It sits in the corner of your screen. No ring: no capture.",
+    "It sits in the corner of your screen. Click it to pause. A pause sign: no capture.",
   ],
 ] as const;
 
@@ -69,19 +60,16 @@ export function Welcome({
       {step === 1 ? (
         <>
           <div className="hello">
-            <svg viewBox="0 0 40 40" aria-hidden="true">
-              <circle cx="20" cy="20" r="14" fill="none" stroke="currentColor" strokeWidth="5" />
-              <circle cx="20" cy="20" r="5" fill="currentColor" />
-            </svg>
+            <TuneRing />
             <h1 ref={heading} tabIndex={-1}>
               What Tune listens to
             </h1>
           </div>
           <ul className="facts">
-            {FACTS.map(([icon, title, text]) => (
+            {FACTS.map(([Icon, title, text]) => (
               <li key={title}>
                 <span aria-hidden="true">
-                  <svg viewBox="0 0 24 24">{icon}</svg>
+                  <Icon />
                 </span>
                 <div>
                   <b>{title}</b>
@@ -109,7 +97,7 @@ export function Welcome({
               onChange={(e) => autostart.set(e.target.checked)}
             />
             <b>{AUTOSTART}</b>
-            <small role="status">{autostart.error || `In the ${TRAY}, with no window`}</small>
+            <small role="status">{autostart.error || "With no window, only the ring"}</small>
           </label>
         </>
       )}

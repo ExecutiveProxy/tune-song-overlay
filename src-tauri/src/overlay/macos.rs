@@ -31,12 +31,15 @@ use objc2_foundation::{
 };
 use tauri::{App, AppHandle, Emitter};
 
-use super::{build, CARD, CORNER, PAUSED, SIZE};
+use super::{box_at, build, CORNER, HIDDEN, SIZE};
 
-/// How often the watcher puts the window in its corner and in line with the pause flag.
+/// How often the watcher puts the window in its corner and in line with the hidden flag.
 const POLL: Duration = Duration::from_millis(250);
-/// The poll while the card shows, so the card takes clicks soon after the cursor gets to it.
-const CARD_POLL: Duration = Duration::from_millis(30);
+/// The poll while the cursor moves, so the ring and the card take clicks soon after the cursor
+/// gets to them. A cursor that rests needs only the slow poll, so Tune wakes the CPU less.
+const CURSOR_POLL: Duration = Duration::from_millis(30);
+/// The fast poll goes on this long after the last move.
+const CURSOR_REST: Duration = Duration::from_secs(1);
 /// Above the menu bar (24) and the Dock (20), so also above a full-screen video, but below
 /// pop-up menus (101), so another app's menu still opens over the card.
 const LEVEL: isize = NSStatusWindowLevel;
@@ -71,8 +74,10 @@ define_class!(
 thread_local! {
     /// The overlay panel. Main thread only, like everything AppKit.
     static PANEL: RefCell<Option<Retained<NSPanel>>> = const { RefCell::new(None) };
-    /// Whether the cursor was over the card on the last tick.
-    static HOVER: Cell<bool> = const { Cell::new(false) };
+    /// The box that the cursor was over on the last tick.
+    static HOVER: Cell<Option<usize>> = const { Cell::new(None) };
+    /// Where the cursor was on the last tick, and when it last moved.
+    static CURSOR: Cell<Option<(NSPoint, Instant)>> = const { Cell::new(None) };
     /// The front app on the last placement, to bring the panel to the front again when it
     /// changes.
     static FRONT: Cell<i32> = const { Cell::new(0) };
@@ -83,6 +88,8 @@ thread_local! {
 
 /// A tick is on its way to the main thread. A busy main thread gets no pile of ticks.
 static TICK_QUEUED: AtomicBool = AtomicBool::new(false);
+/// The cursor moves, so the watcher polls fast.
+static CURSOR_MOVES: AtomicBool = AtomicBool::new(false);
 
 /// See `overlay::create`.
 pub fn create(app: &App) -> anyhow::Result<()> {
@@ -153,13 +160,13 @@ fn make_panel(
     panel.setBecomesKeyOnlyIfNeeded(true);
     // A panel hides when its app deactivates by default. Tune is never the active app.
     panel.setHidesOnDeactivate(false);
-    // "Hide" and "Hide others" must not hide the indicator while capture runs.
+    // "Hide" (Cmd+H) and "Hide others" must not hide the indicator while capture runs.
     panel.setCanHide(false);
     panel.setLevel(LEVEL);
     panel.setCollectionBehavior(behaviour());
     panel.setHasShadow(false);
     panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
-    // Click-through until the cursor is over the card.
+    // Click-through until the cursor is over a box that takes clicks.
     panel.setIgnoresMouseEvents(true);
     Ok(panel)
 }
@@ -175,8 +182,7 @@ fn behaviour() -> NSWindowCollectionBehavior {
 fn watch(app: &AppHandle) {
     let mut placed = Instant::now() - POLL;
     loop {
-        let card = CARD.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-        // The screen and corner only need the slow poll, also while the card shows.
+        // The screen and corner only need the slow poll, also while the cursor moves.
         let place = placed.elapsed() >= POLL;
         if place {
             placed = Instant::now();
@@ -192,34 +198,40 @@ fn watch(app: &AppHandle) {
                 return;
             }
         }
-        thread::sleep(if card { CARD_POLL } else { POLL });
+        let moves = CURSOR_MOVES.load(Ordering::Relaxed);
+        thread::sleep(if moves { CURSOR_POLL } else { POLL });
     }
 }
 
-/// Brings the panel in line with the pause flag, the cursor and the screen the user works
+/// Brings the panel in line with the hidden flag, the cursor and the screen the user works
 /// on. Runs on the main thread. Idempotent, so it's safe to run on every tick.
 fn tick(app: &AppHandle, place: bool) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     yield_launch(mtm);
-    let over = PANEL.with_borrow(|panel| {
-        let Some(panel) = panel else {
-            return false;
-        };
-        sync(panel, place, mtm)
-    });
+    let cursor = NSEvent::mouseLocation();
+    let moved = match CURSOR.get() {
+        Some((last, at)) if last == cursor => at,
+        _ => Instant::now(),
+    };
+    CURSOR.set(Some((cursor, moved)));
+    CURSOR_MOVES.store(moved.elapsed() < CURSOR_REST, Ordering::Relaxed);
+    let over = PANEL.with_borrow(|panel| sync(panel.as_ref()?, cursor, place, mtm));
     if over != HOVER.replace(over) {
         // The webview gets no mouse events while the window is click-through, so it can't
-        // see the cursor leave. It pauses the card's timer on this event.
-        let _ = app.emit("card-hover", over);
+        // see the cursor leave. It shows the ring's button and pauses the card's timer on
+        // this event.
+        let _ = app.emit("overlay-hover", over);
     }
 }
 
 /// tao activates the app when it finishes launching, and Tauri has no switch for that. With
 /// no window to type in (the app window is hidden after the first run), that only takes
 /// the keyboard from the app the user works in, so Tune gives it back to that app.
-/// `NSApp.deactivate()` leaves Tune in front on macOS 26. The first run shows the app
+/// An app with a Dock icon is often in front before this code runs, so Tune may not know that
+/// app. Then Tune hides: macOS picks the app before it, and the overlay stays, because it can't
+/// hide. (`NSApp.deactivate()` leaves Tune in front on macOS 26.) The first run shows the app
 /// window, which is key, so Tune stays in front then.
 fn yield_launch(mtm: MainThreadMarker) {
     let Some((start, before)) = LAUNCH.get() else {
@@ -230,35 +242,37 @@ fn yield_launch(mtm: MainThreadMarker) {
         LAUNCH.set(None);
     } else if ns_app.isActive() {
         LAUNCH.set(None);
-        if ns_app.keyWindow().is_some() || before == std::process::id() as i32 {
+        if ns_app.keyWindow().is_some() {
             return;
         }
-        match NSRunningApplication::runningApplicationWithProcessIdentifier(before) {
+        let other = (before != std::process::id() as i32)
+            .then(|| NSRunningApplication::runningApplicationWithProcessIdentifier(before))
+            .flatten();
+        match other {
             Some(app) => {
                 app.activateWithOptions(NSApplicationActivationOptions::empty());
             }
-            None => ns_app.deactivate(),
+            None => ns_app.hide(None),
         }
     }
 }
 
-/// Returns whether the cursor is over the card.
-fn sync(panel: &NSPanel, place: bool, mtm: MainThreadMarker) -> bool {
-    if PAUSED.load(Ordering::Relaxed) {
+/// Returns the box that the cursor is over.
+fn sync(panel: &NSPanel, cursor: NSPoint, place: bool, mtm: MainThreadMarker) -> Option<usize> {
+    if HIDDEN.load(Ordering::Relaxed) {
         if panel.isVisible() {
             panel.orderOut(None);
         }
         if !panel.ignoresMouseEvents() {
             panel.setIgnoresMouseEvents(true);
         }
-        return false;
+        return None;
     }
 
-    let card = *CARD.lock().unwrap_or_else(|e| e.into_inner());
-    let over = card.is_some_and(|card| over_card(panel.frame(), card, NSEvent::mouseLocation()));
-    // The card takes clicks. The panel stays non-activating, so a click can't take focus.
-    if panel.ignoresMouseEvents() == over {
-        panel.setIgnoresMouseEvents(!over);
+    let over = box_at(in_window(panel.frame(), cursor));
+    // A box takes clicks. The panel stays non-activating, so a click can't take focus.
+    if panel.ignoresMouseEvents() == over.is_some() {
+        panel.setIgnoresMouseEvents(over.is_none());
     }
 
     if place {
@@ -425,12 +439,11 @@ fn corner(area: NSRect, left: bool, top: bool) -> NSPoint {
     )
 }
 
-/// Whether the cursor (AppKit coordinates, y up) is over the card. `card` is in CSS px
-/// from the window's top-left corner, y down.
-fn over_card(frame: NSRect, card: [f32; 4], cursor: NSPoint) -> bool {
-    let x = (cursor.x - frame.origin.x) as f32;
-    let y = (frame.origin.y + frame.size.height - cursor.y) as f32;
-    (card[0]..card[2]).contains(&x) && (card[1]..card[3]).contains(&y)
+/// The cursor (AppKit coordinates, y up) in CSS px from the window's top-left corner, y down.
+fn in_window(frame: NSRect, cursor: NSPoint) -> (f32, f32) {
+    let x = cursor.x - frame.origin.x;
+    let y = frame.origin.y + frame.size.height - cursor.y;
+    (x as f32, y as f32)
 }
 
 #[cfg(test)]
@@ -512,20 +525,13 @@ mod tests {
     }
 
     #[test]
-    fn cursor_over_the_card() {
-        // A 158 x 44 card, 12 px from the window's bottom-right corner.
-        let card = [150.0, 40.0, 308.0, 84.0];
+    fn the_cursor_in_the_window() {
+        // The window's top is at y = 166 on the screen.
         let frame = rect(1192.0, 70.0, 320.0, 96.0);
-        // The window's top is at y = 166, so the card spans y 82..126 on screen.
-        assert!(over_card(frame, card, NSPoint::new(1400.0, 100.0)));
-        assert!(!over_card(frame, card, NSPoint::new(1300.0, 100.0))); // left of the card
-        assert!(!over_card(frame, card, NSPoint::new(1505.0, 100.0))); // in the edge gap
-        assert!(!over_card(frame, card, NSPoint::new(1400.0, 140.0))); // above the card
-        assert!(!over_card(frame, card, NSPoint::new(1400.0, 75.0))); // below the card
-
+        assert_eq!(in_window(frame, NSPoint::new(1400.0, 100.0)), (208.0, 66.0));
+        assert_eq!(in_window(frame, NSPoint::new(1192.0, 166.0)), (0.0, 0.0));
         // The same on a screen left of the primary one.
         let frame = rect(-320.0, 0.0, 320.0, 96.0);
-        assert!(over_card(frame, card, NSPoint::new(-100.0, 30.0)));
-        assert!(!over_card(frame, card, NSPoint::new(-100.0, 60.0)));
+        assert_eq!(in_window(frame, NSPoint::new(-100.0, 30.0)), (220.0, 66.0));
     }
 }

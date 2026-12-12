@@ -1,8 +1,10 @@
 # Tune
 
+![The ring in the corner of a film turns into a music note, then a card opens with the song title and artist](docs/screenshots/song-found.gif)
+
 A small app for Windows and macOS that listens to the sound from the apps you choose and shows the song name in the corner of your screen when it recognises one, over films, series and YouTube. No account, no API key, no cost.
 
-![The History tab](docs/screenshots/history.png)
+A small ring of pixels sits in the corner. When Tune finds a song, the ring turns into a music note and a card opens with the title and the artist. Some seconds later the card closes and the ring is back. It never takes the focus from your video.
 
 ## Install on Windows
 
@@ -23,21 +25,25 @@ Tune needs macOS 14.2 or later. It was tested on Apple Silicon.
 3. Start Tune. The first start shows the same two steps as on Windows. Tune captures nothing before you click **Start listening**.
 4. The first time Tune listens, macOS asks to let Tune record the sound of other apps ("System Audio Recording"). Click **Allow**. You do this once. If you said no, turn Tune on under **System Settings → Privacy & Security → Screen & System Audio Recording**, then start Tune again.
 
-Tune never asks for the microphone, and never for Screen Recording. It has no Dock icon: it lives in the menu bar and in one corner of the screen.
+Tune never asks for the microphone, and never for Screen Recording.
 
 ## Use
 
-Tune lives in the tray (the menu bar on a Mac) and in one corner of the screen.
+Tune lives in one corner of the screen.
+
+- **Pause or resume:** click the ring.
+- **Heart a song:** click its card. The stripe at the bottom of the card shows the time that is left. It stops while the cursor is on the card.
+- **Open the Tune window:** move the cursor to the ring, then click the button that slides out next to it. The Dock icon (Mac), the taskbar button (Windows) and starting Tune again open it too.
+- **Quit:** use **Quit Tune** on the Settings tab, or Cmd+Q on a Mac. Closing the window does not stop Tune.
 
 | In the corner | Meaning |
 |---|---|
-| Thin ring | Tune listens, and hears no music |
-| Filled dot | Tune hears music |
-| Spinner | Tune asks Shazam |
-| Card with title and artist | A song. Click the card to heart it |
-| Nothing | Tune is paused, or it does not run. No ring: no capture |
-
-The tray icon shows the same states. On a Mac the menu bar icon is black and white, and the states differ by shape: a ring, a ring with a dot, a faint ring with an arc, and a faint ring. Its menu has Pause, Identify now, History, Favourites, Settings and Quit.
+| Cream ring, one orange pixel walks round | Tune listens, and hears no music |
+| Ring in fire colours, a dot beats in it | Tune hears music. The dot follows its loudness |
+| Colours run round the ring | Tune asks Shazam |
+| Music note, then a card with title and artist | Tune found a song |
+| Pause sign | Tune is paused: no capture. Click it to resume |
+| Nothing | Tune does not run. No ring: no capture |
 
 | Hotkey | Does |
 |---|---|
@@ -47,12 +53,16 @@ The tray icon shows the same states. On a Mac the menu bar icon is black and whi
 
 On a Mac keyboard, Alt is the Option key.
 
-You can change the hotkeys on the Settings tab. The app window also has:
+You can change the hotkeys on the Settings tab.
 
-- **History:** each song found, one row for each song, with search and sort. A round button plays Apple's free clip of the song, so you can check the match.
+### The Tune window
+
+![The History tab](docs/screenshots/history.png)
+
+- **History:** each song found, one row for each song, with search and sort. The play button plays Apple's free clip of the song, so you can check the match.
 - **Favourites:** the songs with a heart.
 - **Apps:** what Tune listens to. "Only these apps" (the default) or "All apps except".
-- **Settings:** card time, corner, sensitivity, hotkeys, "Start with Windows" ("Start at login" on a Mac), and an export of all songs to a CSV file (shown in Finder on a Mac).
+- **Settings:** card time, corner, sensitivity, hotkeys, "Start with Windows" ("Start at login" on a Mac), an export of all songs to a CSV file (shown in Finder on a Mac), and **Quit Tune**.
 
 ## Privacy
 
@@ -75,7 +85,7 @@ Other requests: the cover of a found song, and Apple's clip when you click its b
 
 On Windows, use **Settings → Apps → Installed apps**. Your song history stays in `%APPDATA%\Tune`; delete that folder if you do not want it.
 
-On a Mac, turn off "Start at login" first, quit Tune from the menu bar, and drag Tune from Applications to the Bin. Your song history stays in `~/Library/Application Support/Tune`; delete that folder if you do not want it.
+On a Mac, turn off "Start at login" first, quit Tune (Cmd+Q), and drag Tune from Applications to the Bin. Your song history stays in `~/Library/Application Support/Tune`; delete that folder if you do not want it.
 
 ## Develop
 

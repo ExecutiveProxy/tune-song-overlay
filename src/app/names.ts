@@ -1,3 +1,5 @@
+import { BANDS } from "../pixels";
+
 /** Names for the apps Tune knows: Windows executable names, then macOS bundle ids. Each
  * name is part of the app's id, so a search for the name on the screen finds the row. */
 const NAMES: Record<string, string> = {
@@ -47,9 +49,10 @@ export function appName(exe: string, name?: string | null) {
   return NAMES[exe] ?? stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
-/** A colour from a text: the same text always gets the same colour. */
-export function hue(text: string) {
+/** A colour from a text: the same text always gets the same colour. Not the darkest band,
+ * because dark text is hard to read on it. */
+export function band(text: string) {
   let h = 0;
   for (const c of text) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return h;
+  return BANDS[h % 4];
 }

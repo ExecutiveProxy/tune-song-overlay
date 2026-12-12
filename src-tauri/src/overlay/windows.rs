@@ -13,7 +13,7 @@ use anyhow::Context;
 use tauri::{App, AppHandle, Emitter, Manager};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 
-use super::{build, CARD, CORNER, LABEL, PAUSED, SIZE};
+use super::{box_at, build, CORNER, HIDDEN, LABEL, SIZE};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
@@ -28,8 +28,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// ponytail: polls the foreground window instead of a SetWinEventHook. A few cheap Win32
 /// calls per tick; switch to the hook if this ever shows up in a profile.
 const POLL: Duration = Duration::from_millis(250);
-/// The poll while the card shows, so the card takes clicks soon after the cursor gets to it.
-const CARD_POLL: Duration = Duration::from_millis(30);
+/// The poll while the cursor moves, so the ring and the card take clicks soon after the cursor
+/// gets to them. A cursor that rests needs only the slow poll, so Tune wakes the CPU less.
+const CURSOR_POLL: Duration = Duration::from_millis(30);
+/// The fast poll goes on this long after the last move.
+const CURSOR_REST: Duration = Duration::from_secs(1);
 /// How long a start waits for WebView2. After a forced stop (for example `timeout` in a
 /// console), the old WebView2 browser process can keep the data folder for about 50 s, and
 /// no new webview can start in that time.
@@ -39,7 +42,8 @@ const WEBVIEW_WAIT: Duration = Duration::from_secs(90);
 /// the start fails at once with the real error, as for any other WebView2 failure.
 const WEBVIEW_BUSY: &str = "0x800700AA";
 /// Never activates, no taskbar or Alt+Tab entry, clicks fall through to whatever is below.
-/// `sync` clears WS_EX_TRANSPARENT while the cursor is over the card. Topmost is set via SetWindowPos.
+/// `sync` clears WS_EX_TRANSPARENT while the cursor is over a box that takes clicks. Topmost is
+/// set via SetWindowPos.
 const EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(
     WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0,
 );
@@ -83,46 +87,53 @@ pub fn show(app: &AppHandle, visible: bool) {
 
 fn watch(app: &AppHandle, hwnd: HWND) {
     let mut last_fg = HWND::default();
-    let mut hover = false;
+    let mut hover = None;
+    let (mut last_cursor, mut moved) = (POINT::default(), Instant::now());
     loop {
-        let card = *CARD.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cursor = POINT::default();
+        // SAFETY: a read-only query. A failure (for example on the lock screen) gives no cursor.
+        let cursor = unsafe { GetCursorPos(&mut cursor) }.ok().map(|()| cursor);
+        if cursor.is_some_and(|c| c != last_cursor) {
+            moved = Instant::now();
+        }
+        last_cursor = cursor.unwrap_or(last_cursor);
         // SAFETY: Win32 calls on our own window and read-only queries on others.
-        let over = unsafe { sync(hwnd, &mut last_fg, card) };
+        let over = unsafe { sync(hwnd, &mut last_fg, cursor) };
         if over != hover {
             hover = over;
             // The webview gets no mouse events while the window is click-through, so it
-            // can't see the cursor leave. It pauses the card's timer on this event.
-            let _ = app.emit("card-hover", hover);
+            // can't see the cursor leave. It shows the ring's button and pauses the card's
+            // timer on this event.
+            let _ = app.emit("overlay-hover", hover);
         }
-        thread::sleep(if card.is_some() { CARD_POLL } else { POLL });
+        let moves = moved.elapsed() < CURSOR_REST;
+        thread::sleep(if moves { CURSOR_POLL } else { POLL });
     }
 }
 
-/// Brings the window in line with the pause flag, the cursor and the foreground window's
-/// monitor. Idempotent, so it's safe to run on every tick. Returns whether the cursor is
-/// over the card.
-unsafe fn sync(hwnd: HWND, last_fg: &mut HWND, card: Option<[f32; 4]>) -> bool {
-    if PAUSED.load(Ordering::Relaxed) {
+/// Brings the window in line with the hidden flag, the cursor and the foreground window's
+/// monitor. Idempotent, so it's safe to run on every tick. Returns the box that the cursor is
+/// over.
+unsafe fn sync(hwnd: HWND, last_fg: &mut HWND, cursor: Option<POINT>) -> Option<usize> {
+    if HIDDEN.load(Ordering::Relaxed) {
         if IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindowAsync(hwnd, SW_HIDE);
         }
-        return false;
+        return None;
     }
 
-    let (mut win, mut cursor) = (RECT::default(), POINT::default());
-    let over = card.is_some_and(|card| {
-        GetWindowRect(hwnd, &mut win).is_ok()
-            && GetCursorPos(&mut cursor).is_ok()
-            && over_card(win, card, GetDpiForWindow(hwnd), cursor)
-    });
+    let mut win = RECT::default();
+    let over = cursor
+        .filter(|_| GetWindowRect(hwnd, &mut win).is_ok())
+        .and_then(|cursor| box_at(in_window(win, GetDpiForWindow(hwnd), cursor)));
 
     // Re-assert our styles in case anything made tao rewrite GWL_EXSTYLE from its cache.
     // tao always adds WS_EX_APPWINDOW, which would put the overlay in Alt+Tab, where
     // selecting it would activate it. Strip it.
     let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     let mut want = (ex | EX_STYLE.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
-    if over {
-        // The card takes clicks. WS_EX_NOACTIVATE stays, so a click can't take focus.
+    if over.is_some() {
+        // The box takes clicks. WS_EX_NOACTIVATE stays, so a click can't take focus.
         want &= !(WS_EX_TRANSPARENT.0 as isize);
     }
     if ex != want {
@@ -167,12 +178,10 @@ unsafe fn sync(hwnd: HWND, last_fg: &mut HWND, card: Option<[f32; 4]>) -> bool {
     over
 }
 
-/// Whether the cursor (screen px) is over the card. `card` is in CSS px from the window's
-/// top-left corner, and `dpi` is the window's.
-fn over_card(win: RECT, card: [f32; 4], dpi: u32, cursor: POINT) -> bool {
+/// The cursor (screen px) in CSS px from the window's top-left corner. `dpi` is the window's.
+fn in_window(win: RECT, dpi: u32, cursor: POINT) -> (f32, f32) {
     let css = |px: i32| px as f32 * 96.0 / dpi as f32;
-    let (x, y) = (css(cursor.x - win.left), css(cursor.y - win.top));
-    (card[0]..card[2]).contains(&x) && (card[1]..card[3]).contains(&y)
+    (css(cursor.x - win.left), css(cursor.y - win.top))
 }
 
 /// Physical-pixel window rect in a corner of the work area: the bottom-right one, unless
@@ -238,20 +247,12 @@ mod tests {
     }
 
     #[test]
-    fn cursor_over_the_card() {
-        // A 158 x 44 card, 12 px from the window's bottom-right corner.
-        let card = [150.0, 40.0, 308.0, 84.0];
+    fn the_cursor_in_the_window() {
         let at = |x, y| POINT { x, y };
-
         let win = rect(1600, 944, 1920, 1040);
-        assert!(over_card(win, card, 96, at(1800, 1000)));
-        assert!(!over_card(win, card, 96, at(1700, 1000))); // left of the card
-        assert!(!over_card(win, card, 96, at(1910, 1000))); // in the 12 px edge gap
-        assert!(!over_card(win, card, 96, at(1800, 960))); // above the card
-
-        // 150% monitor: the same card is 1.5 times larger in screen px.
+        assert_eq!(in_window(win, 96, at(1800, 1000)), (200.0, 56.0));
+        // 150% monitor: 1.5 screen px for each CSS px.
         let win = rect(4000, 1248, 4480, 1392);
-        assert!(over_card(win, card, 144, at(4230, 1310)));
-        assert!(!over_card(win, card, 144, at(4220, 1310)));
+        assert_eq!(in_window(win, 144, at(4300, 1332)), (200.0, 56.0));
     }
 }

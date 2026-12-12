@@ -1,8 +1,8 @@
 //! The corner overlay window (DESIGN.md §5.5).
 //!
-//! This module holds the state that the rest of the app sets: paused, the corner and the
-//! card's box. Each platform module makes the window, keeps it in the corner and shows or
-//! hides it, without ever taking focus (hard constraint 6).
+//! This module holds the state that the rest of the app sets: paused, hidden, the corner and
+//! the boxes that take clicks. Each platform module makes the window, keeps it in the corner
+//! and shows or hides it, without ever taking focus (hard constraint 6).
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -22,16 +22,19 @@ use tauri::{App, AppHandle, Emitter, WebviewUrl, WebviewWindow, WebviewWindowBui
 use crate::settings::Corner;
 
 const LABEL: &str = "overlay";
-/// Logical px. Room for the song card; the unused area is transparent and click-through.
+/// Logical px. Room for the song card, and for the ring with its button; the unused area is
+/// transparent and click-through.
 const SIZE: (i32, i32) = (320, 96);
 
 // ponytail: global flag until the engine owns the running/paused state (M4).
 static PAUSED: AtomicBool = AtomicBool::new(false);
+/// The whole window is hidden: only before the first-run screen is done.
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 /// The corner of the work area that the overlay sits in: bit 0 is left, bit 1 is top.
 static CORNER: AtomicU8 = AtomicU8::new(0);
-/// The card's box in CSS px from the window's top-left corner: [left, top, right, bottom].
-/// `None` while the card is hidden.
-static CARD: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+/// The boxes that take clicks, in CSS px from the window's top-left corner: [left, top,
+/// right, bottom]. The card, or the ring and its button. Clicks go through the rest.
+static BOXES: Mutex<Vec<[f32; 4]>> = Mutex::new(Vec::new());
 
 /// Makes the overlay window and starts the thread that keeps it in its corner.
 ///
@@ -68,15 +71,22 @@ pub fn is_paused() -> bool {
     PAUSED.load(Ordering::Relaxed)
 }
 
-/// Hides the indicator while paused (hard constraint 5). The caller stops capture before
-/// hiding and shows the indicator before capture starts again.
+/// Shows the pause sign or the ring. The ring means that capture runs (hard constraint 5), so
+/// the caller stops capture before a pause and starts it after a resume.
 pub fn set_paused(app: &AppHandle, paused: bool) {
     PAUSED.store(paused, Ordering::Relaxed);
-    if paused {
-        set_card(None);
-    }
     let _ = app.emit("state-changed", if paused { "paused" } else { "listening" });
-    platform::show(app, !paused);
+}
+
+/// Hides the whole overlay until the first-run screen is done. Capture must not run then.
+pub fn set_hidden(app: &AppHandle, hidden: bool) {
+    HIDDEN.store(hidden, Ordering::Relaxed);
+    platform::show(app, !hidden);
+}
+
+/// How loud the music is now, 0 to 3: the size of the dot in the ring.
+pub fn set_level(app: &AppHandle, level: u8) {
+    let _ = app.emit_to(LABEL, "level-changed", level);
 }
 
 /// The watcher moves the window on its next tick.
@@ -90,7 +100,39 @@ pub fn set_corner(corner: Corner) {
     CORNER.store(bits, Ordering::Relaxed);
 }
 
-/// The overlay says where its card is, or `None` when the card hides.
-pub fn set_card(rect: Option<[f32; 4]>) {
-    *CARD.lock().unwrap_or_else(|e| e.into_inner()) = rect;
+/// The overlay says which boxes take clicks.
+pub fn set_boxes(boxes: Vec<[f32; 4]>) {
+    *BOXES.lock().unwrap_or_else(|e| e.into_inner()) = boxes;
+}
+
+/// The index of the box that the cursor is over. `x` and `y` are in CSS px from the window's
+/// top-left corner. The page gets it as `overlay-hover`.
+fn box_at((x, y): (f32, f32)) -> Option<usize> {
+    let boxes = BOXES.lock().unwrap_or_else(|e| e.into_inner());
+    find_box(&boxes, x, y)
+}
+
+fn find_box(boxes: &[[f32; 4]], x: f32, y: f32) -> Option<usize> {
+    boxes
+        .iter()
+        .position(|b| (b[0]..b[2]).contains(&x) && (b[1]..b[3]).contains(&y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_is_over_the_ring_its_button_or_neither() {
+        // The ring in the bottom-right corner, with the button left of it.
+        let boxes = [[263.0, 39.0, 308.0, 84.0], [212.0, 39.0, 263.0, 84.0]];
+        assert_eq!(find_box(&boxes, 285.0, 60.0), Some(0));
+        assert_eq!(find_box(&boxes, 263.0, 39.0), Some(0));
+        assert_eq!(find_box(&boxes, 262.9, 60.0), Some(1));
+        assert_eq!(find_box(&boxes, 200.0, 60.0), None);
+        // In the gap between the ring and the edge of the screen.
+        assert_eq!(find_box(&boxes, 310.0, 60.0), None);
+        assert_eq!(find_box(&boxes, 285.0, 84.0), None);
+        assert_eq!(find_box(&[], 285.0, 60.0), None);
+    }
 }

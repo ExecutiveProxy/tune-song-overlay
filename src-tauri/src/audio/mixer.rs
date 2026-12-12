@@ -1,6 +1,7 @@
 //! Mixes the per-app streams into one 16 kHz mono history (DESIGN.md §4).
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use ringbuf::traits::Consumer;
 
@@ -46,9 +47,14 @@ impl History {
 
     /// The last `secs` seconds (at most 12), oldest first.
     pub fn last(&self, secs: usize) -> Vec<f32> {
+        self.newest(Duration::from_secs(secs as u64))
+    }
+
+    /// The newest audio of this length (at most 12 s), oldest first.
+    pub fn newest(&self, time: Duration) -> Vec<f32> {
         let ring = self.lock();
         let len = ring.data.len();
-        let n = (secs * RATE).min(len);
+        let n = (time.as_millis() as usize * RATE / 1000).min(len);
         (0..n)
             .map(|i| ring.data[(ring.pos + len - n + i) % len])
             .collect()
@@ -144,6 +150,7 @@ mod tests {
         assert_eq!(last.len(), RATE);
         assert_eq!(last[0], len as f32);
         assert_eq!(last[RATE - 1], (len + RATE - 1) as f32);
+        assert_eq!(h.newest(Duration::from_millis(50)), last[RATE - 800..]);
     }
 
     #[test]

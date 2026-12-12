@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Apps } from "./Apps";
+import { Search } from "./icons";
 import { SettingsTab } from "./Settings";
 import { SongList } from "./SongList";
 import { usePreview } from "./usePreview";
@@ -92,9 +93,6 @@ export function App() {
 
   useEffect(() => {
     void invoke<Settings>("get_settings").then(setSettings);
-    // The tray menu opens the window on a tab.
-    const shown = listen<Tab>("show-tab", (e) => setTab(e.payload));
-    return () => void shown.then((unlisten) => unlisten());
   }, []);
 
   const save: Save = (change) => {
@@ -124,7 +122,7 @@ export function App() {
     ["settings", "Settings"],
   ];
 
-  // The tray's `show-tab` still sets the tab, but this screen stays until Rust says `welcomed`.
+  // This screen stays until Rust says `welcomed`.
   if (settings && !settings.welcomed)
     return (
       <Welcome
@@ -160,10 +158,7 @@ export function App() {
         {(tab === "history" || tab === "favourites") && (
           <div className="toolbar">
             <div className="search">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="11" cy="11" r="6.5" />
-                <path d="M16 16l4.5 4.5" />
-              </svg>
+              <Search />
               <input
                 type="search"
                 aria-label="Search songs"

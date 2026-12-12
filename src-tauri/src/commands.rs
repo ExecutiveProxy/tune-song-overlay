@@ -19,10 +19,28 @@ pub fn toggle_favourite(app: AppHandle, songs: State<Songs>, key: String) -> Res
     Ok(favourite)
 }
 
-/// The overlay says where its card is (CSS px in the window), or `None` when the card hides.
+/// The overlay says which boxes take clicks (CSS px in the window).
 #[tauri::command]
-pub fn set_card_rect(rect: Option<[f32; 4]>) {
-    overlay::set_card(rect);
+pub fn set_boxes(boxes: Vec<[f32; 4]>) {
+    overlay::set_boxes(boxes);
+}
+
+/// A click on the ring: pauses or resumes.
+#[tauri::command]
+pub fn toggle_pause(app: AppHandle) {
+    crate::toggle_pause(&app);
+}
+
+/// The button next to the ring: shows the app window.
+#[tauri::command]
+pub fn open_app(app: AppHandle) {
+    crate::show_app(&app);
+}
+
+/// The Quit button on the Settings tab.
+#[tauri::command]
+pub fn quit(app: AppHandle) {
+    app.exit(0);
 }
 
 /// The songs for the History and Favourites tabs (DESIGN.md §5.6).

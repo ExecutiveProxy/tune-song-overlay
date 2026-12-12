@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Save, Settings } from "./App";
-import { appName, hue } from "./names";
+import { appName, band } from "./names";
 
 /** `exe` is the app's id: the executable name on Windows, the bundle id on macOS. `name` is
  * the name to show, or null if `appName` must find one. */
@@ -81,7 +81,7 @@ export function Apps({
                   })
                 }
               />
-              <span className="ico" style={{ background: `hsl(${hue(app.exe)} 55% 45%)` }}>
+              <span className="ico" style={{ background: band(app.exe) }}>
                 {appName(app.exe, app.name).charAt(0)}
               </span>
               <span className="name">
