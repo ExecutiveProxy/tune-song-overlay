@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::history::Songs;
 use crate::platform;
@@ -755,14 +756,17 @@ fn base(title: &str) -> &str {
     }
 }
 
-/// The text in lowercase words, with one space between them and no punctuation.
-/// ponytail: an accent counts, so "Beyonce" is not "Beyoncé". Shazam and Spotify both keep
-/// accents. Unicode normalisation if that gives wrong misses.
+/// The text in lowercase words, with one space between them, no punctuation and no accents:
+/// Shazam has "Rodriguez" and Spotify has "Rodríguez".
+/// ponytail: a letter that is not a plain letter plus an accent ("ø", "ł", "ß") stays as it is.
+/// A small table if that gives wrong misses.
 fn words(text: &str) -> String {
     let plain: String = text
         .to_lowercase()
         .replace('&', " and ")
-        .chars()
+        .nfd()
+        .filter(|c| !('\u{300}'..='\u{36F}').contains(c))
+        .nfc()
         .filter(|c| !matches!(c, '\'' | '’' | '‘' | '`'))
         .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect();
@@ -842,6 +846,24 @@ mod tests {
             "(Sittin' On) the Dock of the Bay",
             &["Otis Redding"]
         ));
+        // Adam's two songs that Tune did not find (2026-12-12).
+        assert!(matches(
+            "Crucify Your Mind",
+            "Rodriguez",
+            "Crucify Your Mind",
+            &["Rodríguez"]
+        ));
+        assert!(matches(
+            "Cause",
+            "Rodriguez",
+            "Cause",
+            &["Rodr\u{69}\u{301}guez"]
+        ));
+        assert!(matches("Jóga", "Björk", "Joga", &["Bjork"]));
+        assert!(!matches("Cause", "Rodriguez", "Cause", &["Rodrigo"]));
+        // Other scripts keep their letters.
+        assert!(matches("がんばれ", "김", "がんばれ", &["김"]));
+        assert!(!matches("が", "김", "か", &["김"]));
         assert!(matches(
             "Must Be the Moon",
             "!!!",

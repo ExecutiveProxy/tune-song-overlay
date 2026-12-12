@@ -82,7 +82,7 @@ Your earlier favourites go in too. Tune only adds songs and never takes one out.
 
 You can connect Tune on more than one device to the same Spotify account. All of them use the one playlist, and a song goes in once. You can change the playlist's name, but keep its description: Tune on a new device finds the playlist by it. History and Favourites stay on each device.
 
-A song with no clear match says "Not found on Spotify". Spotify ends the login after six months; click **Connect** again then.
+A song with no clear match says "Not found on Spotify". To search again, remove its heart and add it again. Spotify ends the login after six months; click **Connect** again then.
 
 ## Privacy
 

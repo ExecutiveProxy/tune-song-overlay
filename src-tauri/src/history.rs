@@ -107,10 +107,12 @@ impl Songs {
         )
     }
 
-    /// Flips the heart and returns the new state. An unknown key is an error.
+    /// Flips the heart and returns the new state. An unknown key is an error. A song that Tune
+    /// did not find on Spotify is due again, so the user can ask for a second search this way.
     pub fn toggle_favourite(&self, key: &str, now_ms: i64) -> rusqlite::Result<bool> {
         self.conn().query_row(
-            "UPDATE songs SET favourited_at = CASE WHEN favourited_at IS NULL THEN ?2 END
+            "UPDATE songs SET favourited_at = CASE WHEN favourited_at IS NULL THEN ?2 END,
+                    spotify_playlist = CASE WHEN spotify_uri IS NOT NULL THEN spotify_playlist END
              WHERE track_key = ?1
              RETURNING favourited_at IS NOT NULL",
             params![key, now_ms],
@@ -545,6 +547,13 @@ mod tests {
         let list = songs.list("", "title").unwrap().songs;
         let missing: Vec<_> = list.iter().map(|s| s.not_on_spotify).collect();
         assert_eq!(missing, [false, true, false]); // 3, 1, 2
+
+        // A heart on a song with no match asks for a second search.
+        songs.set_spotify("2", "p1", Some("uri:2")).unwrap();
+        assert_eq!(next("p1", true), None);
+        songs.toggle_favourite("1", 7 * MIN).unwrap();
+        assert_eq!(next("p1", false).as_deref(), Some("1"));
+        assert!(!songs.list("dreams", "last").unwrap().songs[0].not_on_spotify);
 
         // A different playlist (a different account) gets all of it.
         assert_eq!(next("p2", false).as_deref(), Some("3"));
