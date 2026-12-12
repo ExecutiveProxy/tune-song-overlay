@@ -27,7 +27,7 @@ Streaming apps rarely tell you what song is playing in a scene. Shazam can, but 
 - Keep a permanent history of every song found: one entry per song, with how many times it's been found.
 - Search and sort History and Favourites.
 - Be private by design: speaker output only, local music detection, no raw audio leaves the machine.
-- **Zero cost, no accounts, no API keys.** It works out of the box.
+- **Zero cost, no accounts, no API keys.** It works out of the box. The Spotify playlist (§5.7) is the one option that needs an account, and it is off by default.
 
 ### Non-goals (for now)
 
@@ -55,6 +55,8 @@ These are not negotiable. Every component must meet them.
 **Decision (M7): the rules are the same on macOS.** The only permission Tune asks for there is "System Audio Recording Only" (`NSAudioCaptureUsageDescription` in `Info.plist`). Tune never asks for the microphone, and never for Screen Recording (ScreenCaptureKit was not used, because it needs that permission). The microphone indicator in the menu bar never lights up. The "Always visible" rule holds with the overlay of §5.5.
 
 **Decision (M5.5): a song clip is not captured audio.** A click on a row's clip control (§3.4) makes one request to Apple's CDN for that clip, as the cover download does. No captured audio leaves the PC, and nothing goes out until the user clicks. WebView2 can keep the clip in its cache on disk. "Memory only" is about the audio that Tune captures; the clip is Apple's public file. Adam accepted this reading on 2026-10-05.
+
+**Decision (2026-12-12): the Spotify playlist sends titles and artists.** Only after the user connects (§5.7): the title and the artist of each song that goes to the playlist. Never audio, and never a fingerprint.
 
 ---
 
@@ -121,7 +123,7 @@ Tabs: **History**, **Favourites**, **Apps**, **Settings**.
 - **Search box** (above the lists; hidden on the Apps tab): matches title, artist, album or source app as you type, and highlights the matching text. Tab counts show matches out of the total, e.g. `3/48`.
 - **Sort menu:** Last found (default) · First found · Most found · Title A–Z · Artist A–Z. When sorting by First found, rows show the first found date instead. Search and sort apply to both tabs. The sort choice is remembered between launches.
 - Empty states: "No songs found yet." / "No favourites yet. Click ♡ on a song card to save it here." / "No songs match "…"."
-- Export to CSV: a button on the Settings tab. It writes all songs to `tune-songs.csv` in the Downloads folder and shows the file in Explorer. No save dialog, so no dialog plugin. On macOS the file shows in Finder. M6 kept this (Adam did not answer the question; Claude took the default). (Spotify playlist export is a later feature.)
+- Export to CSV: a button on the Settings tab. It writes all songs to `tune-songs.csv` in the Downloads folder and shows the file in Explorer. No save dialog, so no dialog plugin. On macOS the file shows in Finder. M6 kept this (Adam did not answer the question; Claude took the default).
 
 **Decision (2026-12-12): the app window has the pixel look too.** Adam asked for the whole UI to match the ring.
 
@@ -161,6 +163,8 @@ Apps are matched by executable name (e.g. `chrome.exe`). Show a "Playing now" ma
 - **As built (M6): one Tune at a time** (`tauri-plugin-single-instance`). A second start shows the app window of the first Tune and then stops. macOS itself does not start a second one: it sends `RunEvent::Reopen` to the first, and Tune shows the window on that too (2026-12-12). A debug build and an installed Tune have the same identifier, so `npm run tauri dev` shows the window of an installed Tune that runs: quit that Tune first.
 - **Decision (2026-11-16): the user can change the three hotkeys.** `settings.json` keeps them as text (`key_identify`, `key_heart`, `key_pause`; the defaults are the keys above). In the Settings tab, a click on a hotkey and then a key press sets a new one. A hotkey needs Ctrl or Alt, and the key is a letter, a digit or an F key. Tune registers the new hotkey before it saves: if a different app owns that hotkey, the old one stays and the tab says why. The tab also marks a hotkey that did not register at the start. The two debug hotkeys stay fixed.
 
+**Spotify (2026-12-12).** Settings has a "Spotify" field: a client ID, **Connect**, and "How to get one" (the README). While the browser shows Spotify's login page, the button is **Cancel**. After the login it is **Disconnect**, and a second field chooses "Favourites" (the default) or "All songs". The text of the field says why something did not work. A song that Tune did not find on Spotify says "Not found on Spotify" in its row.
+
 ### 3.7 First run (M6)
 
 The mockup has no first-run screen. Adam picked the look on 2026-11-23: two steps, with "1/2" and "2/2" as the step labels (https://claude.ai/artifact/1UjGejGPALmnxFQrh7vmgE, option B).
@@ -179,7 +183,7 @@ The mockup has no first-run screen. Adam picked the look on 2026-11-23: two step
 
 ## 4. Architecture
 
-All audio work happens in the Rust backend. The React frontend only displays results. It receives events from Rust (`state-changed`, `track-identified`, `level-changed`, `overlay-hover`, `songs-changed`, `settings-changed`, `app-hidden`) and sends commands back (`toggle_favourite`, `set_boxes`, `toggle_pause`, `open_app`, `quit`, `list_songs`, `remove_song`, `export_csv`, `open_search`, `list_apps`, `get_settings`, `set_settings`, `dead_hotkeys`, `finish_welcome`, `get_autostart`, `set_autostart`). Identify is on a hotkey, not a command. The frontend uses `@tauri-apps/api` for both.
+All audio work happens in the Rust backend. The React frontend only displays results. It receives events from Rust (`state-changed`, `track-identified`, `level-changed`, `overlay-hover`, `songs-changed`, `spotify-changed`, `settings-changed`, `app-hidden`) and sends commands back (`toggle_favourite`, `set_boxes`, `toggle_pause`, `open_app`, `quit`, `list_songs`, `remove_song`, `export_csv`, `open_search`, `list_apps`, `get_settings`, `set_settings`, `dead_hotkeys`, `finish_welcome`, `get_autostart`, `set_autostart`, `spotify_status`, `connect_spotify`, `disconnect_spotify`, `spotify_help`). Identify is on a hotkey, not a command. The frontend uses `@tauri-apps/api` for both.
 
 ```mermaid
 flowchart LR
@@ -335,6 +339,10 @@ CREATE INDEX idx_songs_times ON songs(times_found);
 
 -- Migration 2 (M5.5)
 ALTER TABLE songs ADD COLUMN preview_url TEXT;   -- Apple's clip of the song
+
+-- Migration 3 (Spotify, §5.7)
+ALTER TABLE songs ADD COLUMN spotify_playlist TEXT;  -- the playlist that Tune handled the song for
+ALTER TABLE songs ADD COLUMN spotify_uri TEXT;       -- the track in it. NULL = no match
 ```
 
 - **Found:** a single upsert: `INSERT … ON CONFLICT(track_key) DO UPDATE SET last_found_at = excluded.last_found_at, last_source_app = excluded.last_source_app, times_found = times_found + 1 WHERE excluded.last_found_at - songs.last_found_at >= 600000`. The `WHERE` is the 10-minute rule for the count (M3), so it also holds after a restart. The engine's own duplicate check (M4) decides if the card shows.
@@ -351,6 +359,20 @@ ALTER TABLE songs ADD COLUMN preview_url TEXT;   -- Apple's clip of the song
 - **CSV:** SQLite formats the times (`strftime`, local time). A field that starts with `=`, `+`, `-` or `@` gets a `'` in front, so a spreadsheet does not run a song name as a formula.
 - Use simple numbered migrations (`PRAGMA user_version`).
 - **Decision (M5): settings are `%APPDATA%\Tune\settings.json` through `serde_json`, not `tauri-plugin-store`.** Rust reads each setting (apps, sensitivity, corner) and must act on each change, so the plugin saves no code and costs a crate and an npm package. A missing field gets its default, and a file that is not valid gives the defaults. The sort choice is in the webview's `localStorage`.
+
+### 5.7 Spotify playlist (optional): `spotify.rs`
+
+Adam asked for it on 2026-12-12. Tune adds songs to a private playlist "Tune" in the user's own Spotify account. Without a login this code sends nothing.
+
+- **Decision: the user brings the client ID.** Spotify lets one client ID serve its owner and five more people whom the owner adds under User Management, and the owner needs Premium. More users need a registered business. So a client ID in the code would work for six people. `settings.json` keeps the ID: it is public, not a secret.
+- **Login:** OAuth with PKCE, so there is no client secret. Tune opens Spotify's page in the default browser and waits 5 minutes at most on `http://127.0.0.1:8697/callback`. The listener takes only an answer with this login's `state`. If port 8697 is not free, Tune takes a different one: Spotify permits any port on this address for PKCE. Scopes: `playlist-modify-private`, and `playlist-read-private` to find the old playlist.
+- **The refresh token is a secret.** It is in Windows Credential Manager or the macOS Keychain (`keyring` crate), not in a file. Spotify can give a new one with each refresh, and then the old one stops, so Tune saves the new one at once. Spotify ends each login after 180 days. Then Settings says "Connect again".
+- **One thread** (`spotify`) sends the songs. A found song, a heart, a login or a change of the setting wakes it. After an error the songs stay due, and it tries again after 10 minutes. After a `429` it sends nothing before the time in `Retry-After`.
+- **What is due:** a favourite (or any song, with "All songs") whose `spotify_playlist` is not the playlist of this login. So each song goes in once, oldest first; the songs from before the login go in too, and a different account gets its own full playlist. An un-heart takes nothing out, and a song that the user takes out of the playlist stays out.
+- **The match:** a search with the title and the artist, then one with no extra text in the title ("(feat. …)", "- Remastered"). Spotify always finds something, so `pick` takes a result only if the title and one artist are the same. Words such as "live", "remix" and "karaoke" must be in both titles or in none. No clear match: the song gets no track, its row says so, and Tune does not try it again.
+- **The playlist:** a new login looks in the account's playlists for one that is in the history (`spotify_playlist`), else it makes a new one. Limit: if the user deletes the playlist while Tune is connected, Spotify still takes the songs. Disconnect and connect makes a new one.
+- An account that is not in User Management can log in, but each request then gets a `403`. The text in Settings says what to do.
+- **Checked on 2026-12-12:** the unit tests run the login, a pass, a refused login, `403`, `429` and `503` against a small local server. Spotify's real token server gave the two errors that the code reads (`invalid_client`, `invalid_grant`). Not checked: a real login, and the macOS Keychain. The macOS build was not compiled.
 
 ---
 
@@ -426,6 +448,7 @@ Expect roughly 40–60 recognition calls for a 2-hour film.
 | YAMNet model | Free (Apache-2.0) | No |
 | All Rust crates / npm packages | Free, open source | No |
 | Spotify / YouTube links | Free (search URLs) | No |
+| Spotify playlist (optional) | Free, but the owner of the client ID needs Spotify Premium | The user's own client ID |
 | Code signing certificate (optional) | Paid | Not needed |
 
 ---
@@ -471,6 +494,7 @@ tune-song-overlay/
 │  │  ├─ level.rs               # loudness of the music: the size of the dot
 │  │  ├─ history.rs             # SQLite: upsert, list, search, sort, CSV
 │  │  ├─ settings.rs            # settings.json
+│  │  ├─ spotify.rs             # optional: login, match, playlist (§5.7)
 │  │  └─ overlay/
 │  │     ├─ mod.rs              # shared state (paused, hidden, corner, click boxes), window builder
 │  │     ├─ windows.rs          # positioning, NOACTIVATE, click-through
@@ -536,4 +560,4 @@ Build **one milestone at a time**. Each ends with a manual check that the user r
 - Should the indicator be clickable (e.g. click to pause)? Yes, since 2026-12-12: a click on the ring pauses or resumes (§3.1).
 - When selected apps are running but silent, show the Listening ring? Current answer: yes, because capture is running.
 - Keep each individual sighting (time + source app) per song? Current answer: not for v1.
-- Should hearting add the song to a Spotify playlist? Later.
+- Should hearting add the song to a Spotify playlist? Answered 2026-12-12: yes, as an option (§5.7).
