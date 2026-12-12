@@ -230,16 +230,6 @@ impl Songs {
         Ok(())
     }
 
-    /// A song of the history put this Spotify track in the playlist already. Shazam can have
-    /// two keys for one song.
-    pub fn in_playlist(&self, playlist: &str, uri: &str) -> rusqlite::Result<bool> {
-        self.conn().query_row(
-            "SELECT EXISTS (SELECT 1 FROM songs WHERE spotify_playlist = ?1 AND spotify_uri = ?2)",
-            [playlist, uri],
-            |r| r.get(0),
-        )
-    }
-
     /// The IDs of the Spotify playlists that Tune used, so a new login finds its own again.
     pub fn spotify_playlists(&self) -> rusqlite::Result<Vec<String>> {
         self.conn()
@@ -556,8 +546,6 @@ mod tests {
         let missing: Vec<_> = list.iter().map(|s| s.not_on_spotify).collect();
         assert_eq!(missing, [false, true, false]); // 3, 1, 2
 
-        assert!(songs.in_playlist("p1", "uri:3").unwrap());
-        assert!(!songs.in_playlist("p2", "uri:3").unwrap());
         // A different playlist (a different account) gets all of it.
         assert_eq!(next("p2", false).as_deref(), Some("3"));
         assert_eq!(songs.spotify_playlists().unwrap(), ["p1"]);

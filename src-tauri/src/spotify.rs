@@ -41,6 +41,9 @@ const RETRY: Duration = Duration::from_secs(10 * 60);
 /// Tune looks again if the playlist is still there after this time. Not at once: Spotify can need
 /// a moment to list a new playlist, and then Tune would make a second one.
 const CHECK: Duration = Duration::from_secs(60);
+/// The playlist's description. Tune on a different device finds the playlist by it, so never
+/// change it.
+const MARK: &str = "Songs that Tune found";
 /// The longest search text that Spotify takes.
 const MAX_QUERY: usize = 250;
 
@@ -224,6 +227,8 @@ impl Spotify {
         all: impl Fn() -> bool,
         changed: impl Fn(),
     ) -> anyhow::Result<()> {
+        // What is in the playlist now. Tune reads it once in a pass, before the first add.
+        let mut inside: Option<(String, HashSet<String>)> = None;
         loop {
             // Each time again: the user can disconnect, or change the setting, in the middle.
             let Some(login) = lock(&self.login).clone() else {
@@ -241,14 +246,14 @@ impl Spotify {
             let token = self.token(&login).await?;
             if login.seen.is_none_or(|t| t.elapsed() > CHECK) {
                 // Spotify takes songs for a playlist that the user deleted, with no error. So
-                // look first. For a new playlist all songs are due again.
+                // look first. For a different playlist all songs are due again.
                 let known = std::slice::from_ref(&login.playlist);
                 let playlist = self.playlist(&token, known).await?;
                 let mut current = lock(&self.login);
                 if let Some(current) = current.as_mut().filter(|l| l.playlist == login.playlist) {
                     current.seen = Some(Instant::now());
                     if current.playlist != playlist {
-                        eprintln!("spotify: the playlist was gone, so there is a new one");
+                        eprintln!("spotify: the playlist was gone, so Tune uses a different one");
                         current.playlist = playlist;
                         (self.store)(Some(current)).context("couldn't save the login")?;
                     }
@@ -257,10 +262,20 @@ impl Spotify {
             }
             let uri = self.find(&token, &title, &artist).await?;
             if let Some(uri) = &uri {
-                if !songs.in_playlist(&login.playlist, uri)? {
+                // Tune on a different device can have put the song in already. Shazam can also
+                // have two keys for one song.
+                let tracks = match &mut inside {
+                    Some((playlist, tracks)) if *playlist == login.playlist => tracks,
+                    _ => {
+                        let tracks = self.tracks(&token, &login.playlist).await?;
+                        &mut inside.insert((login.playlist.clone(), tracks)).1
+                    }
+                };
+                if !tracks.contains(uri) {
                     let url = format!("{}/playlists/{}/items", self.api, login.playlist);
                     let add = self.http.post(url).json(&json!({ "uris": [uri] }));
                     self.send(&token, add).await?;
+                    tracks.insert(uri.clone());
                 }
             }
             eprintln!(
@@ -364,42 +379,91 @@ impl Spotify {
         })
     }
 
-    /// The playlist that Tune used before with this account, or a new one. `known` has the IDs
-    /// from the history. A playlist that the user deleted is not in the account's list.
+    /// The URIs of all tracks in a playlist.
+    /// ponytail: all pages, 100 tracks each, for each pass that adds a song. Keep the set
+    /// between the passes (Spotify has a `snapshot_id`) if a playlist gets thousands of songs.
+    async fn tracks(&self, token: &str, playlist: &str) -> anyhow::Result<HashSet<String>> {
+        let mut tracks = HashSet::new();
+        let mut offset = 0;
+        loop {
+            // `item` had the name `track` before February 2026.
+            let url = format!(
+                "{}/playlists/{playlist}/items?limit=100&offset={offset}\
+                 &fields=next,items(item(uri),track(uri))",
+                self.api
+            );
+            let page = self.send(token, self.http.get(url)).await?;
+            let items = page["items"]
+                .as_array()
+                .context("Spotify gave no list of songs")?;
+            let uri = |i: &Value| {
+                Some(
+                    i["item"]["uri"]
+                        .as_str()
+                        .or(i["track"]["uri"].as_str())?
+                        .into(),
+                )
+            };
+            tracks.extend(items.iter().filter_map(uri));
+            if page["next"].is_null() || items.is_empty() {
+                eprintln!("spotify: the playlist has {} songs", tracks.len());
+                return Ok(tracks);
+            }
+            offset += 100;
+        }
+    }
+
+    /// The playlist that Tune used before with this account, or else one that Tune made on a
+    /// different device, or else a new one. `known` has the IDs from the history. A playlist
+    /// that the user deleted is not in the account's list.
     async fn playlist(&self, token: &str, known: &[String]) -> anyhow::Result<String> {
         let mut offset = 0;
-        while !known.is_empty() {
+        let mut marked = Vec::new();
+        loop {
             let url = format!("{}/me/playlists?limit=50&offset={offset}", self.api);
             let page = self.send(token, self.http.get(url)).await?;
             // Not "no playlists": a reply that Tune can't read must not make a new playlist.
             let items = page["items"]
                 .as_array()
                 .context("Spotify gave no list of playlists")?;
-            let ours = items
-                .iter()
-                .filter_map(|p| p["id"].as_str())
-                .find(|id| known.iter().any(|k| k == id));
-            if let Some(id) = ours {
-                return Ok(id.into());
+            for item in items {
+                let Some(id) = item["id"].as_str().filter(|id| is_id(id)) else {
+                    continue;
+                };
+                let mark = item["description"] == MARK;
+                if known.iter().any(|k| k == id) {
+                    if !mark {
+                        eprintln!("spotify: the playlist has no mark for Tune on other devices");
+                    }
+                    return Ok(id.into());
+                }
+                if mark {
+                    marked.push((id.to_string(), item["owner"]["id"].clone()));
+                }
             }
             if page["next"].is_null() || items.is_empty() {
                 break;
             }
             offset += 50;
         }
+        if !marked.is_empty() {
+            // The list also has the playlists of other people that the user follows.
+            let me = self.http.get(format!("{}/me", self.api));
+            let me = self.send(token, me).await?["id"].take();
+            ensure!(me.is_string(), "Spotify did not say whose account this is");
+            if let Some((id, _)) = marked.into_iter().find(|(_, owner)| *owner == me) {
+                return Ok(id);
+            }
+        }
         let body = json!({
             "name": "Tune",
-            "description": "Songs that Tune found",
+            "description": MARK,
             "public": false,
         });
         let new = self.http.post(format!("{}/me/playlists", self.api));
         let made = self.send(token, new.json(&body)).await?;
         let id = made["id"].as_str().unwrap_or_default();
-        // The ID goes into the path of a URL.
-        ensure!(
-            !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()),
-            "Spotify gave no playlist ID"
-        );
+        ensure!(is_id(id), "Spotify gave no playlist ID");
         // Only on a new playlist, so a cover that the user sets later stays. The playlist works
         // without one, so an error must not stop the login.
         let cover = self.http.put(format!("{}/playlists/{id}/images", self.api));
@@ -469,6 +533,11 @@ impl Spotify {
         let message = body["error"]["message"].as_str().unwrap_or_default();
         bail!("Spotify gave an error: {status} {message}")
     }
+}
+
+/// A Spotify ID has letters and digits only. It goes into the path of a URL.
+fn is_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 fn no_answer(e: reqwest::Error) -> anyhow::Error {
@@ -979,6 +1048,9 @@ mod tests {
             "GET /me/playlists?limit=50&offset=0" => {
                 (200, "", json!({ "items": [{ "id": "p1" }], "next": null }))
             }
+            t if t.starts_with("GET /playlists/p1/items?") => {
+                (200, "", json!({ "items": [], "next": null }))
+            }
             "POST /playlists/p1/items" => (201, "", json!({ "snapshot_id": "x" })),
             _ => (404, "", Value::Null),
         });
@@ -1095,6 +1167,9 @@ mod tests {
                 json!({ "items": [{ "id": "other" }], "next": null }),
             ),
             "POST /me/playlists" => (201, "", json!({ "id": "new" })),
+            t if t.starts_with("GET /playlists/new/items?") => {
+                (200, "", json!({ "items": [], "next": null }))
+            }
             t if t.starts_with("GET /search") => {
                 let items = json!([item("Heroes", &["David Bowie"], "spotify:track:h")]);
                 (200, "", json!({ "tracks": { "items": items } }))
@@ -1121,6 +1196,85 @@ mod tests {
     }
 
     #[test]
+    fn a_second_device_uses_the_playlist_of_the_first() {
+        let (spotify, log) = fake_spotify(|target, _| match target {
+            "POST /api/token" => token(),
+            "GET /me" => (200, "", json!({ "id": "adam" })),
+            "GET /me/playlists?limit=50&offset=0" => {
+                let list = |id: &str, owner: &str, description: Value| json!({ "id": id, "owner": { "id": owner }, "description": description });
+                let items = json!([
+                    list("mine", "adam", json!("My own songs")),
+                    list("empty", "adam", Value::Null),
+                    // A friend's Tune playlist that the user follows.
+                    list("friend", "eve", json!(MARK)),
+                    list("shared", "adam", json!(MARK)),
+                ]);
+                (200, "", json!({ "items": items, "next": null }))
+            }
+            _ => (404, "", Value::Null),
+        });
+        let log_in = |known: &[String]| {
+            let login = spotify.log_in("id", "http://127.0.0.1:1/callback", "v", "c", known);
+            tauri::async_runtime::block_on(login).unwrap().playlist
+        };
+        assert_eq!(log_in(&[]), "shared");
+        // The playlist that this device used before goes first.
+        assert_eq!(log_in(&["empty".into()]), "empty");
+        assert!(!log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("POST /me")));
+    }
+
+    #[test]
+    fn a_song_that_a_different_device_added_does_not_go_in_twice() {
+        let (spotify, log) = fake_spotify(|target, _| match target {
+            "POST /api/token" => token(),
+            "GET /me/playlists?limit=50&offset=0" => {
+                (200, "", json!({ "items": [{ "id": "p1" }], "next": null }))
+            }
+            t if t.starts_with("GET /search") => {
+                let items = json!([
+                    item("Heroes", &["David Bowie"], "spotify:track:h"),
+                    item("Plain", &["David Bowie"], "spotify:track:p"),
+                ]);
+                (200, "", json!({ "tracks": { "items": items } }))
+            }
+            // "Heroes" is on the second page. An unavailable track is `null`.
+            t if t.starts_with("GET /playlists/p1/items?limit=100&offset=0&") => (
+                200,
+                "",
+                json!({ "items": [{ "item": null }], "next": "more" }),
+            ),
+            t if t.starts_with("GET /playlists/p1/items?limit=100&offset=100&") => {
+                let items = json!([{ "item": { "uri": "spotify:track:h" } }]);
+                (200, "", json!({ "items": items, "next": null }))
+            }
+            "POST /playlists/p1/items" => (201, "", json!({ "snapshot_id": "x" })),
+            _ => (404, "", Value::Null),
+        });
+        let songs = songs();
+        assert_eq!(sync(&spotify, &songs, true), Ok(()));
+        assert_eq!(songs.next_for_spotify("p1", true).unwrap(), None);
+        let log = log.lock().unwrap();
+        let adds: Vec<_> = log
+            .iter()
+            .filter(|l| l.starts_with("POST /playlists"))
+            .collect();
+        assert_eq!(
+            adds,
+            [r#"POST /playlists/p1/items {"uris":["spotify:track:p"]}"#]
+        );
+        // One read of the two pages for the whole pass.
+        let reads = log
+            .iter()
+            .filter(|l| l.starts_with("GET /playlists"))
+            .count();
+        assert_eq!(reads, 2);
+    }
+
+    #[test]
     fn a_list_that_tune_cannot_read_makes_no_new_playlist() {
         let (spotify, log) = fake_spotify(|target, _| match target {
             "POST /api/token" => token(),
@@ -1139,6 +1293,9 @@ mod tests {
     fn a_login_works_if_spotify_refuses_the_cover() {
         let (spotify, _) = fake_spotify(|target, _| match target {
             "POST /api/token" => token(),
+            "GET /me/playlists?limit=50&offset=0" => {
+                (200, "", json!({ "items": [], "next": null }))
+            }
             "POST /me/playlists" => (201, "", json!({ "id": "new" })),
             _ => (403, "", Value::Null),
         });
