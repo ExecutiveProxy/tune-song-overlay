@@ -78,7 +78,7 @@ Tune can add your favourites, or all songs, to a private playlist "Tune" in your
 4. To share the ID, add each person under **User Management**. Spotify permits five people and you.
 5. In Tune, open **Settings**, paste the client ID and click **Connect**. Log in on the page in your browser.
 
-Your earlier favourites go in too. Tune only adds songs and never takes one out. A song with no clear match says "Not found on Spotify". Spotify ends the login after six months; click **Connect** again then.
+Your earlier favourites go in too. Tune only adds songs and never takes one out. If you delete the playlist, Tune makes it again with the next song. To stop that, click **Disconnect**. A song with no clear match says "Not found on Spotify". Spotify ends the login after six months; click **Connect** again then.
 
 ## Privacy
 
