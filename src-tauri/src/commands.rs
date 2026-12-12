@@ -50,13 +50,14 @@ pub fn list_songs(songs: State<Songs>, query: String, sort: String) -> Result<Li
     songs.list(query.trim(), &sort).map_err(|e| e.to_string())
 }
 
-/// Removes a song from the history, with its cached cover.
+/// Removes a song from the history, with its cached cover, and from the Spotify playlist.
 #[tauri::command]
 pub fn remove_song(app: AppHandle, songs: State<Songs>, key: String) -> Result<(), String> {
     if let Some(cover) = songs.remove(&key).map_err(|e| e.to_string())? {
         let _ = std::fs::remove_file(cover);
     }
     let _ = app.emit("songs-changed", ());
+    spotify::wake(&app);
     Ok(())
 }
 

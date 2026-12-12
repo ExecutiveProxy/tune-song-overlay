@@ -221,8 +221,8 @@ impl Spotify {
         (self.store)(None).context("couldn't remove the login")
     }
 
-    /// Takes out each song that lost its heart, and adds each song that is due. An error stops
-    /// the pass: the rest stays due.
+    /// Takes out each song that lost its heart or that the user removed from the history, and
+    /// adds each song that is due. An error stops the pass: the rest stays due.
     async fn sync(
         &self,
         songs: &Songs,
@@ -246,8 +246,9 @@ impl Spotify {
             } else {
                 songs.next_to_remove(&login.playlist)?
             };
+            let gone = songs.next_gone(&login.playlist)?;
             let add = songs.next_for_spotify(&login.playlist, all)?;
-            if remove.is_none() && add.is_none() {
+            if remove.is_none() && gone.is_none() && add.is_none() {
                 return Ok(());
             }
             if login.wait_until.is_some_and(|t| t > Instant::now()) {
@@ -273,15 +274,16 @@ impl Spotify {
             let items = format!("{}/playlists/{}/items", self.api, login.playlist);
             if let Some((key, uri)) = remove {
                 if let Some(uri) = &uri {
-                    let body = json!({ "items": [{ "uri": uri }] });
-                    self.send(&token, self.http.delete(&items).json(&body))
-                        .await?;
-                    if let Some((_, tracks)) = &mut inside {
-                        tracks.remove(uri);
-                    }
-                    eprintln!("spotify: {uri} is out of the playlist");
+                    self.take_out(&token, &items, uri, &mut inside).await?;
                 }
                 songs.removed_from_spotify(&key)?;
+                continue;
+            }
+            if let Some((uri, stays)) = gone {
+                if !stays {
+                    self.take_out(&token, &items, &uri, &mut inside).await?;
+                }
+                songs.forget_gone(&login.playlist, &uri)?;
                 continue;
             }
             let Some((key, title, artist)) = add else {
@@ -311,6 +313,24 @@ impl Spotify {
             songs.set_spotify(&key, &login.playlist, uri.as_deref(), all)?;
             changed();
         }
+    }
+
+    /// Takes a track out of the playlist. `items` is the URL of the playlist's tracks.
+    async fn take_out(
+        &self,
+        token: &str,
+        items: &str,
+        uri: &str,
+        inside: &mut Option<(String, HashSet<String>)>,
+    ) -> anyhow::Result<()> {
+        let body = json!({ "items": [{ "uri": uri }] });
+        self.send(token, self.http.delete(items).json(&body))
+            .await?;
+        if let Some((_, tracks)) = inside {
+            tracks.remove(uri);
+        }
+        eprintln!("spotify: {uri} is out of the playlist");
+        Ok(())
     }
 
     /// The Spotify track for a song, or `None` if no result is clearly the same song.
@@ -1362,6 +1382,13 @@ mod tests {
         songs.toggle_favourite("Heroes", 11).unwrap();
         assert_eq!(sync(&spotify, &songs, false), Ok(()));
         assert_eq!(changes(), [add]);
+
+        // A song that goes from the history leaves the playlist, also with "All songs".
+        songs.remove("Heroes").unwrap();
+        assert_eq!(sync(&spotify, &songs, true), Ok(()));
+        assert_eq!(changes(), [out]);
+        assert_eq!(sync(&spotify, &songs, true), Ok(()));
+        assert!(changes().is_empty());
     }
 
     #[test]
