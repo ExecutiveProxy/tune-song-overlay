@@ -60,8 +60,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is Apple Silicon, the tested Mac build.
-        os: [windows-latest, macos-latest]
+        include:
+          - os: windows-latest
+            label: Windows
+          # macos-latest is Apple Silicon, the tested Mac build.
+          - os: macos-latest
+            label: Mac
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -89,5 +93,7 @@ jobs:
           # The release id, not the tag: with a tag, the action replaces the notes of a
           # release that exists with an empty text.
           releaseId: ${{ needs.release.outputs.id }}
+          # Tune_0.2.0_x64_Windows-setup.exe and Tune_0.2.0_aarch64_Mac.dmg
+          releaseAssetNamePattern: '[name]_[version]_[arch]_${{ matrix.label }}[setup][ext]'
           # Tune has no updater, so there is no latest.json to publish.
           uploadUpdaterJson: false
