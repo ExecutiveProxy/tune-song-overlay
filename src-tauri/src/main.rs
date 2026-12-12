@@ -6,6 +6,7 @@ mod classify;
 mod commands;
 mod engine;
 mod history;
+mod level;
 mod overlay;
 mod platform;
 mod recognise;
@@ -19,15 +20,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use serde_json::json;
-use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::window::Color;
 use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use audio::{AudioSource, History, PlatformSource};
 use classify::Yamnet;
 use engine::Engine;
 use history::Songs;
+use level::Level;
 use recognise::shazam::Shazam;
 use recognise::{Recogniser, Track};
 use settings::Settings;
@@ -39,8 +39,14 @@ const QUERY_SECS: usize = 8;
 const FRAME: Duration = Duration::from_millis(480);
 /// Frames in the mean score: about 3 s, so a short sting or sound effect isn't "music".
 const SMOOTH: usize = 6;
+/// The dot in the ring gets a new size this often, while there is music. The mixer adds sound
+/// to the history at the same pace.
+const LEVEL_TICK: Duration = Duration::from_millis(50);
 /// A cover is a small JPEG. More than this is not a cover.
 const MAX_ART: usize = 2 * 1024 * 1024;
+/// The app window's title bar and its ground, as in `app.css`.
+const ORANGE: Color = Color(0xFF, 0x82, 0x05, 0xFF);
+const CREAM: Color = Color(0xFF, 0xF6, 0xDF, 0xFF);
 /// The label of the app window (History, Favourites, Apps, Settings).
 const APP_WINDOW: &str = "main";
 
@@ -55,7 +61,7 @@ static SHOW_CARD: AtomicBool = AtomicBool::new(false);
 /// hotkey does nothing between a start and the first song.
 static LAST: Mutex<Option<Track>> = Mutex::new(None);
 
-/// Capture state shared by the tray, hotkeys and commands.
+/// Capture state shared by the hotkeys and the commands.
 struct Capture {
     source: Mutex<PlatformSource>,
     history: Arc<History>,
@@ -65,9 +71,6 @@ struct Capture {
 /// settings file and the cover art.
 struct DataDir(PathBuf);
 
-/// The tray's Pause / Resume item. Ctrl+Alt+M changes its text too.
-struct PauseItem(MenuItem<tauri::Wry>);
-
 fn main() {
     if let Some(msg) = audio::unsupported() {
         fail(&msg);
@@ -76,12 +79,15 @@ fn main() {
     let app = tauri::Builder::default()
         // First, so a second Tune exits before it makes anything. It shows the first one.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show_app(app, "history")
+            show_app(app)
         }))
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::toggle_favourite,
-            commands::set_card_rect,
+            commands::set_boxes,
+            commands::toggle_pause,
+            commands::open_app,
+            commands::quit,
             commands::list_songs,
             commands::remove_song,
             commands::export_csv,
@@ -97,9 +103,12 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == APP_WINDOW {
-                    // Close hides the app window. Tune stays in the tray, where Quit is.
+                    // Tune goes on without its window. The Dock icon (macOS) or the taskbar
+                    // button (Windows) brings the window back, and Settings has Quit.
                     api.prevent_close();
-                    let _ = window.hide();
+                    if let Some(window) = window.get_webview_window(APP_WINDOW) {
+                        platform::put_away(&window);
+                    }
                     // The page stops its song clip: a hidden window must not play.
                     let _ = window.emit("app-hidden", ());
                 } else {
@@ -111,15 +120,16 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .map_err(anyhow::Error::from)
-        .and_then(|#[allow(unused_mut)] mut app| {
-            // No Dock icon or Cmd+Tab entry, as `LSUIElement` in Info.plist says. Also for
-            // `tauri dev`, which has no bundle. tao applies it when the app finishes launching.
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            start(&app).map(|()| app)
-        });
+        .and_then(|app| start(&app).map(|()| app));
     match app {
-        Ok(app) => app.run(|_, _| {}),
+        Ok(app) => app.run(|_app, _event| {
+            // macOS does not start a second Tune. A click on the Dock icon, or opening Tune
+            // again, sends this to the one that runs.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_app(_app);
+            }
+        }),
         Err(e) => fail(&format!("Tune failed to start: {e:#}")),
     }
 }
@@ -156,13 +166,12 @@ fn start(app: &App) -> anyhow::Result<()> {
     app.manage(Mutex::new(Engine::default()));
     let yamnet = Yamnet::new()?;
     if !welcomed {
-        // Paused before the overlay exists, so its watcher never shows the indicator.
-        overlay::set_paused(app.handle(), true);
+        // Hidden before the overlay exists, so its watcher never shows it.
+        overlay::set_hidden(app.handle(), true);
     }
     overlay::create(app)?;
     app_window(app)?;
-    tray(app)?;
-    // Another app can own a hotkey. The tray still works, so that isn't fatal.
+    // Another app can own a hotkey. The ring still pauses Tune, so that isn't fatal.
     if let Err(e) = hotkeys(app) {
         eprintln!("hotkeys: couldn't register: {e:#}");
     }
@@ -170,13 +179,18 @@ fn start(app: &App) -> anyhow::Result<()> {
     // The first run starts paused, on the first-run screen. Its button starts capture.
     set_paused(app.handle(), !welcomed);
     if !welcomed {
-        show_app(app.handle(), "history");
+        show_app(app.handle());
     }
     let handle = app.handle().clone();
     thread::Builder::new()
         .name("classify".into())
         .spawn(move || classify(&handle, yamnet))
         .context("couldn't start the classifier thread")?;
+    let handle = app.handle().clone();
+    thread::Builder::new()
+        .name("level".into())
+        .spawn(move || follow_level(&handle))
+        .context("couldn't start the level thread")?;
     // Covers for the songs from before the cover cache (M5), and for a download that failed.
     let handle = app.handle().clone();
     tauri::async_runtime::spawn(async move {
@@ -187,29 +201,37 @@ fn start(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The app window. It starts hidden, the tray opens it, and a close hides it.
+/// The app window. It starts out of the way, and a close puts it away again. The ring's
+/// button, the Dock icon (macOS) and the taskbar button (Windows) open it.
 fn app_window(app: &App) -> tauri::Result<()> {
-    WebviewWindowBuilder::new(app, APP_WINDOW, WebviewUrl::App("app.html".into()))
+    let window = WebviewWindowBuilder::new(app, APP_WINDOW, WebviewUrl::App("app.html".into()));
+    // The title bar lets the window's colour through, and the page covers the rest of it. On
+    // Windows `start_away` gives the title bar its colour.
+    #[cfg(target_os = "macos")]
+    let window = window.title_bar_style(tauri::TitleBarStyle::Transparent);
+    let ground = if cfg!(target_os = "macos") {
+        ORANGE
+    } else {
+        CREAM
+    };
+    let window = window
         .title("Tune")
         .inner_size(760.0, 640.0)
         .min_inner_size(420.0, 360.0)
-        .theme(Some(tauri::Theme::Dark))
-        // The mockup's panel colour, so the window isn't white before the page loads.
-        .background_color(tauri::window::Color(0x14, 0x16, 0x1C, 0xFF))
+        .theme(Some(tauri::Theme::Light))
+        // Also so that the window isn't white before the page loads.
+        .background_color(ground)
         .visible(false)
         .build()?;
+    platform::start_away(&window);
     Ok(())
 }
 
-/// Shows the app window on a tab: "history", "favourites", "apps" or "settings".
-fn show_app(app: &AppHandle, tab: &str) {
-    let Some(window) = app.get_webview_window(APP_WINDOW) else {
-        return;
-    };
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
-    let _ = app.emit_to(APP_WINDOW, "show-tab", tab);
+/// Shows the app window, on the tab it was on.
+fn show_app(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(APP_WINDOW) {
+        platform::bring_up(&window);
+    }
 }
 
 fn settings(app: &AppHandle) -> Settings {
@@ -256,6 +278,7 @@ fn finish_welcome(app: &AppHandle) -> anyhow::Result<Settings> {
         *current = new.clone();
         new
     };
+    overlay::set_hidden(app, false);
     set_paused(app, false);
     let _ = app.emit("settings-changed", &new);
     Ok(new)
@@ -336,8 +359,29 @@ fn classify(app: &AppHandle, mut yamnet: Yamnet) {
     }
 }
 
+/// Sends the loudness of the music to the overlay, for the dot in the ring. It runs only
+/// while there is music, and sends only a change.
+fn follow_level(app: &AppHandle) {
+    let history = app.state::<Capture>().history.clone();
+    let mut level = Level::default();
+    let mut sent = None;
+    loop {
+        if overlay::is_paused() || !MUSIC.load(Ordering::Relaxed) {
+            (level, sent) = (Level::default(), None);
+            thread::sleep(FRAME);
+            continue;
+        }
+        let size = level.tick(&history.newest(LEVEL_TICK));
+        if sent != Some(size) {
+            sent = Some(size);
+            overlay::set_level(app, size);
+        }
+        thread::sleep(LEVEL_TICK);
+    }
+}
+
 /// Tells the overlay which indicator to show (DESIGN.md §3.1). `overlay::set_paused`
-/// sends "paused", and the window is hidden in that time.
+/// sends "paused".
 fn emit_state(app: &AppHandle) {
     if overlay::is_paused() {
         return;
@@ -350,112 +394,6 @@ fn emit_state(app: &AppHandle) {
         "listening"
     };
     let _ = app.emit("state-changed", state);
-    tray_state(app, state);
-}
-
-/// The tray's icon and tooltip say what Tune does now: "listening", "music",
-/// "identifying" or "paused".
-fn tray_state(app: &AppHandle, state: &str) {
-    if let Some(tray) = app.tray_by_id("tune") {
-        let text = if state == "music" {
-            "hearing music"
-        } else {
-            state
-        };
-        let _ = tray.set_tooltip(Some(format!("Tune: {text}")));
-        let _ = tray.set_icon(Some(Image::new_owned(tray_icon(state), TRAY_PX, TRAY_PX)));
-    }
-}
-
-/// The tray icon's size in px.
-#[cfg(not(target_os = "macos"))]
-const TRAY_PX: u32 = 32;
-/// The menu bar shows icons 18 pt high, so 36 px is sharp on a 2x screen.
-#[cfg(target_os = "macos")]
-const TRAY_PX: u32 = 36;
-
-/// The tray icon for a state, as 32x32 RGBA: the app icon (`icons/icon.svg`) at 1/16
-/// scale. Drawn here, so there are no icon files to keep in step with the states.
-/// listening: accent ring. music: accent ring and dot. identifying: muted ring with an
-/// accent arc over the top quarter. paused: muted ring.
-#[cfg(not(target_os = "macos"))]
-fn tray_icon(state: &str) -> Vec<u8> {
-    const GROUND: [f32; 3] = [20.0, 22.0, 28.0];
-    const ACCENT: [f32; 3] = [255.0, 106.0, 95.0];
-    const MUTED: [f32; 3] = [140.0, 147.0, 161.0];
-    // How much of a pixel is inside a shape, from the pixel centre's signed distance to
-    // the shape's edge (negative inside). A 1 px ramp is enough anti-aliasing at this size.
-    let cover = |d: f32| (0.5 - d).clamp(0.0, 1.0);
-    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
-    let mut rgba = Vec::with_capacity(32 * 32 * 4);
-    for y in 0..32 {
-        for x in 0..32 {
-            // From the icon's centre, to the pixel's centre.
-            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
-            let r = dx.hypot(dy);
-            // The rounded square: 16 px from the centre to a side, corner radius 7.
-            let (qx, qy) = ((dx.abs() - 9.0).max(0.0), (dy.abs() - 9.0).max(0.0));
-            let square = cover(qx.hypot(qy) - 7.0);
-            // The ring: radius 8, 3 px wide.
-            let ring = cover((r - 8.0).abs() - 1.5);
-            let dot = if state == "music" {
-                cover(r - 3.0)
-            } else {
-                0.0
-            };
-            let ring_colour = match state {
-                "listening" | "music" => ACCENT,
-                "identifying" => {
-                    // The angle from straight up, and the distance along the ring to the
-                    // arc's end.
-                    let off_arc = (dx.atan2(-dy).abs() - std::f32::consts::FRAC_PI_4) * r;
-                    mix(MUTED, ACCENT, cover(off_arc))
-                }
-                _ => MUTED,
-            };
-            let colour = mix(mix(GROUND, ring_colour, ring), ACCENT, dot);
-            rgba.extend(colour.map(|c| c.round() as u8));
-            rgba.push((square * 255.0).round() as u8);
-        }
-    }
-    rgba
-}
-
-/// The menu bar icon for a state, as 36x36 RGBA. A coloured icon on a dark square looks
-/// out of place in the macOS menu bar, so this is a template image: the menu bar tints it
-/// for light and dark, and only the alpha counts. The states differ in shape and strength
-/// instead of colour. listening: ring. music: ring and dot. identifying: faint ring with a
-/// full arc over the top quarter. paused: faint ring.
-#[cfg(target_os = "macos")]
-fn tray_icon(state: &str) -> Vec<u8> {
-    const FAINT: f32 = 0.35;
-    // As in the Windows icon: coverage from the signed distance to the shape's edge.
-    let cover = |d: f32| (0.5 - d).clamp(0.0, 1.0);
-    let mut rgba = Vec::with_capacity(36 * 36 * 4);
-    for y in 0..36 {
-        for x in 0..36 {
-            let (dx, dy) = (x as f32 - 17.5, y as f32 - 17.5);
-            let r = dx.hypot(dy);
-            // The ring: radius 12, 3.5 px (1.75 pt) wide, like a menu bar symbol's stroke.
-            let ring = cover((r - 12.0).abs() - 1.75);
-            let strength = match state {
-                "listening" | "music" => 1.0,
-                "identifying" => {
-                    let off_arc = (dx.atan2(-dy).abs() - std::f32::consts::FRAC_PI_4) * r;
-                    FAINT + (1.0 - FAINT) * cover(off_arc)
-                }
-                _ => FAINT,
-            };
-            let dot = if state == "music" {
-                cover(r - 5.0)
-            } else {
-                0.0
-            };
-            let alpha = (ring * strength).max(dot);
-            rgba.extend([0, 0, 0, (alpha * 255.0).round() as u8]);
-        }
-    }
-    rgba
 }
 
 /// Unix time in ms, as the `songs` table keeps it.
@@ -472,15 +410,14 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1);
 }
 
-/// Pause stops capture before the indicator hides; resume shows the indicator before
-/// capture starts. So the indicator is visible whenever capture runs (hard constraint 5).
+/// Pause stops capture before the ring becomes a pause sign; resume shows the ring before
+/// capture starts. So the ring is visible whenever capture runs (hard constraint 5).
 fn set_paused(app: &AppHandle, paused: bool) {
     let cap = app.state::<Capture>();
     let mut source = cap.source.lock().unwrap_or_else(|e| e.into_inner());
     if paused {
         source.stop();
         overlay::set_paused(app, true);
-        tray_state(app, "paused");
     } else {
         overlay::set_paused(app, false);
         if let Err(e) = source.start(&settings(app).selection()) {
@@ -488,15 +425,13 @@ fn set_paused(app: &AppHandle, paused: bool) {
         }
         emit_state(app);
     }
-    let item = &app.state::<PauseItem>().0;
-    let _ = item.set_text(if paused { "Resume" } else { "Pause" });
 }
 
-/// The tray's Pause / Resume item and the pause hotkey.
+/// A click on the ring, and the pause hotkey.
 fn toggle_pause(app: &AppHandle) {
-    // Before the first-run screen is done, capture never starts: Resume shows that screen.
+    // Before the first-run screen is done, capture never starts: the hotkey shows that screen.
     if !settings(app).welcomed {
-        show_app(app, "history");
+        show_app(app);
         return;
     }
     set_paused(app, !overlay::is_paused());
@@ -532,8 +467,8 @@ fn playing_app(app: &AppHandle) -> Option<String> {
 }
 
 /// Fingerprints the last 8 s, asks Shazam and shows a new find as a card. Only the
-/// fingerprint leaves the machine (hard constraint 3). `manual` is the hotkey or the tray:
-/// it always shows the card. The engine's own queries show a song once in 10 minutes
+/// fingerprint leaves the machine (hard constraint 3). `manual` is the hotkey: it always
+/// shows the card. The engine's own queries show a song once in 10 minutes
 /// (DESIGN.md §3.3).
 fn identify_now(app: &AppHandle, manual: bool) {
     if manual {
@@ -550,7 +485,7 @@ fn identify_now(app: &AppHandle, manual: bool) {
     tauri::async_runtime::spawn(async move {
         let track = identify(&app, &shazam, &samples).await;
         let manual = SHOW_CARD.swap(false, Ordering::Relaxed);
-        // A pause while Shazam answered: the overlay is hidden, so drop the answer.
+        // A pause while Shazam answered: nothing may show up now, so drop the answer.
         let paused = overlay::is_paused();
         // The engine gets the answer before the next query can start.
         let key = track.as_ref().map(|t| t.key.as_str());
@@ -607,7 +542,7 @@ fn found(app: &AppHandle, track: &Track, source_app: Option<&str>) {
             false
         });
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(track.clone());
-    show_card(app, track, favourite);
+    show_card(app, track, favourite, true);
     // The app window loads its list again, and the row of this song flashes.
     let _ = app.emit("songs-changed", &track.key);
     if let Some(url) = track.art_url.clone() {
@@ -616,12 +551,15 @@ fn found(app: &AppHandle, track: &Track, source_app: Option<&str>) {
     }
 }
 
-fn show_card(app: &AppHandle, track: &Track, favourite: bool) {
+/// `found` is false for a card that the user asked to see again. It opens at once; a found song
+/// first turns the ring into a note.
+fn show_card(app: &AppHandle, track: &Track, favourite: bool, found: bool) {
     let card = json!({
         "key": track.key,
         "title": track.title,
         "artist": track.artist,
         "favourite": favourite,
+        "found": found,
     });
     let _ = app.emit("track-identified", card);
 }
@@ -635,7 +573,7 @@ fn heart_last(app: &AppHandle) {
     };
     match app.state::<Songs>().toggle_favourite(&track.key, now_ms()) {
         Ok(favourite) => {
-            show_card(app, &track, favourite);
+            show_card(app, &track, favourite, false);
             let _ = app.emit("songs-changed", ());
         }
         // The user removed the song from the history.
@@ -674,44 +612,6 @@ async fn download_art(app: &AppHandle, key: &str, url: &str) -> anyhow::Result<(
         std::fs::write(&path, &bytes)?;
     }
     app.state::<Songs>().set_art(key, &path.to_string_lossy())?;
-    Ok(())
-}
-
-/// The tray menu (DESIGN.md §3.6).
-fn tray(app: &App) -> tauri::Result<()> {
-    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let pause = item("pause", "Pause")?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &pause,
-            &item("identify", "Identify now")?,
-            &PredefinedMenuItem::separator(app)?,
-            &item("history", "History")?,
-            &item("favourites", "Favourites")?,
-            &item("settings", "Settings")?,
-            &PredefinedMenuItem::separator(app)?,
-            &item("quit", "Quit")?,
-        ],
-    )?;
-    app.manage(PauseItem(pause));
-
-    TrayIconBuilder::with_id("tune")
-        .tooltip("Tune")
-        // `start` sets the state's icon soon after.
-        .icon(Image::new_owned(tray_icon("paused"), TRAY_PX, TRAY_PX))
-        // macOS: the menu bar tints the icon for light and dark (see `tray_icon`).
-        .icon_as_template(cfg!(target_os = "macos"))
-        .menu(&menu)
-        .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "pause" => toggle_pause(app),
-            "identify" => identify_now(app, true),
-            "quit" => app.exit(0),
-            tab @ ("history" | "favourites" | "settings") => show_app(app, tab),
-            _ => {}
-        })
-        .build(app)?;
     Ok(())
 }
 
@@ -803,64 +703,4 @@ fn dump_wav(app: &AppHandle) {
         Err(e) => eprintln!("dump: failed: {e}"),
     }
     log_apps(app);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn each_state_has_its_own_tray_icon() {
-        let pixel = |icon: &[u8], x: usize, y: usize| {
-            let i = (y * 32 + x) * 4;
-            icon[i..i + 4].to_vec()
-        };
-        let icons = ["listening", "music", "identifying", "paused"].map(tray_icon);
-        for icon in &icons {
-            assert_eq!(icon.len(), 32 * 32 * 4);
-            // Outside the rounded square's corner.
-            assert_eq!(pixel(icon, 0, 0)[3], 0);
-        }
-        let [listening, music, identifying, paused] = &icons;
-        // The dot shows only for music; the others have the ground in the centre.
-        assert_eq!(pixel(music, 16, 16), [0xFF, 0x6A, 0x5F, 0xFF]);
-        assert_eq!(pixel(listening, 16, 16), [0x14, 0x16, 0x1C, 0xFF]);
-        // On the ring, at the top and at the bottom.
-        assert_eq!(pixel(identifying, 16, 8), [0xFF, 0x6A, 0x5F, 0xFF]);
-        assert_eq!(pixel(identifying, 16, 23), [0x8C, 0x93, 0xA1, 0xFF]);
-        assert_eq!(pixel(paused, 16, 8), [0x8C, 0x93, 0xA1, 0xFF]);
-        for (i, a) in icons.iter().enumerate() {
-            for b in &icons[i + 1..] {
-                assert_ne!(a, b);
-            }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn each_state_has_its_own_menu_bar_icon() {
-        let alpha = |icon: &[u8], x: usize, y: usize| icon[(y * 36 + x) * 4 + 3];
-        let icons = ["listening", "music", "identifying", "paused"].map(tray_icon);
-        for icon in &icons {
-            assert_eq!(icon.len(), 36 * 36 * 4);
-            // Transparent in the corner, and black, as a template image is.
-            assert_eq!(alpha(icon, 0, 0), 0);
-            assert!(icon.chunks(4).all(|p| p[..3] == [0, 0, 0]));
-        }
-        let [listening, music, identifying, paused] = &icons;
-        // The dot shows only for music.
-        assert_eq!(alpha(music, 18, 18), 255);
-        assert_eq!(alpha(listening, 18, 18), 0);
-        // On the ring, at the top and at the bottom.
-        assert_eq!(alpha(listening, 18, 6), 255);
-        assert_eq!(alpha(identifying, 18, 6), 255);
-        assert_eq!(alpha(identifying, 18, 29), 89);
-        assert_eq!(alpha(paused, 18, 6), 89);
-        for (i, a) in icons.iter().enumerate() {
-            for b in &icons[i + 1..] {
-                assert_ne!(a, b);
-            }
-        }
-    }
 }

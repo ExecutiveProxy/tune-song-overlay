@@ -1,6 +1,6 @@
 # Tune: design doc
 
-**Draft v0.10 · Windows and macOS · Status: M0 to M6 built on Windows; M7 (macOS 14.2 or later) built on an Apple Silicon Mac, manual test open**
+**Draft v0.11 · Windows and macOS · Status: M0 to M6 built on Windows; M7 (macOS 14.2 or later) built on an Apple Silicon Mac, manual test open**
 
 | | |
 |---|---|
@@ -8,7 +8,7 @@
 | Stack | Tauri v2 · Rust · React + TypeScript |
 | Repo | `tune-song-overlay` |
 | Licence | GPL-3.0 (required because Shazam signature code is adapted from SongRec) |
-| Visual reference | [`docs/mockup.html`](./mockup.html). Open it in a browser. It's the source of truth for how the overlay and app window look. |
+| Visual reference | [`docs/pixel-ring.html`](./pixel-ring.html) for the look: the overlay, the colours, and a small copy of the app window. [`docs/mockup.html`](./mockup.html) for what is on each screen of the app window and where. Open them in a browser. The colours, the corners and the overlay in `mockup.html` are the old ones. |
 
 A small desktop app for Windows and macOS that listens to the sound coming out of the apps you choose, and quietly pops up the song name in the bottom-right corner whenever it recognises one, whether that's in a film, a series or a YouTube video.
 
@@ -22,7 +22,7 @@ Streaming apps rarely tell you what song is playing in a scene. Shazam can, but 
 
 - Identify songs playing in selected apps automatically, with no clicks needed.
 - Show a small, discreet card in the bottom-right corner when a song is found, including over fullscreen video.
-- Always show a small listening indicator in the corner while capture is running.
+- Always show a small ring in the corner while capture is running.
 - Let the user heart a song straight from the card to save it to Favourites.
 - Keep a permanent history of every song found: one entry per song, with how many times it's been found.
 - Search and sort History and Favourites.
@@ -50,7 +50,7 @@ These are not negotiable. Every component must meet them.
 | **Local detection** | Whether audio is music or speech is decided on-device by a bundled YAMNet model. Anything that isn't music is discarded straight away. |
 | **Fingerprints out** | Only a compact audio fingerprint is sent to the recognition service, never raw audio. |
 | **Memory only** | Audio exists only in a ~12 s in-memory ring buffer that is continuously overwritten. It is never written to disk in release builds. (A debug-only WAV dump for development is allowed, behind `#[cfg(debug_assertions)]`.) |
-| **Always visible** | A small indicator is on screen whenever capture is running. If it isn't there, nothing is being listened to. |
+| **Always visible** | The ring is on screen whenever capture is running. A pause sign in its place, or nothing, means that nothing is being listened to. |
 
 **Decision (M7): the rules are the same on macOS.** The only permission Tune asks for there is "System Audio Recording Only" (`NSAudioCaptureUsageDescription` in `Info.plist`). Tune never asks for the microphone, and never for Screen Recording (ScreenCaptureKit was not used, because it needs that permission). The microphone indicator in the menu bar never lights up. The "Always visible" rule holds with the overlay of §5.5.
 
@@ -60,21 +60,28 @@ These are not negotiable. Every component must meet them.
 
 ## 3. User experience
 
-See `docs/mockup.html` for the exact look and behaviour.
+See `docs/pixel-ring.html` for the look and the overlay, and `docs/mockup.html` for the layout and behaviour of the app window.
 
-### 3.1 Corner indicator and song card
+### 3.1 Corner ring and song card
 
-A single overlay window in the bottom-right corner of whichever monitor has the active window. It's always on top and **never takes focus**, so it can't knock a video out of fullscreen. The indicator is ~18 px across at ~60–75% opacity, is click-through, and expands into the song card when there's a match.
+A single overlay window in the bottom-right corner of whichever monitor has the active window. It's always on top and **never takes focus**, so it can't knock a video out of fullscreen.
+
+**Decision (2026-12-12): the pixel ring.** Adam approved the prototype in `docs/pixel-ring.html`. It replaces the 18 px ring of M3. The ring is 28 square pixels of 3 px, in a box of 45 px, and it is mostly hollow so it stays low-key over a film. The same 28 pixels travel to make each sign.
 
 | State | Look |
 |---|---|
-| **Listening** | Capture running, no music detected. Thin hollow ring. |
-| **Hearing music** | Classifier says music. Filled accent dot with a slow pulse. |
-| **Identifying** | Fingerprint sent, waiting for a result. Small spinner (ring with accent top). |
-| **Matched** | Small, semi-transparent card with **only the song title and artist**, plus a heart button. No album art, no album name, no "Now playing" label. Fades in for ~6 s (the timer pauses while hovered), then shrinks back to the indicator. A 1 px countdown line along the bottom edge. |
-| **Paused** | Capture stops completely and the indicator is hidden. |
+| **Listening** | Capture running, no music detected. A cream ring. One orange pixel walks round it. |
+| **Hearing music** | Classifier says music. The ring holds still in fire colours (yellow at the top to red at the bottom). A dot in the middle follows the loudness of the music, in four sizes. |
+| **Identifying** | Fingerprint sent, waiting for a result. The five colours chase each other round the ring. |
+| **Matched** | The ring becomes a music note for 1.1 s. Then a small dark card opens from the edge of the screen, with **only the song title and artist**, plus a heart button. No album art, no album name, no "Now playing" label. It stays ~6 s (the timer pauses while hovered), then the ring comes back. A 3 px stripe in the five colours along the bottom edge gets shorter: the countdown. |
+| **Paused** | Capture stops completely and the ring becomes a pause sign. With the cursor on it, a play sign. |
 
-Accent colour: `#FF6A5F`. Overlay font: Segoe UI Variable. All motion respects `prefers-reduced-motion`.
+Colours, in the overlay and in the app window: `#FFD800`, `#FFAF00`, `#FF8205`, `#FA500F`, `#E10500`, cream `#FFF6DF`, ink `#1E1A17`. Font: Segoe UI Variable (the system font on macOS). All motion respects `prefers-reduced-motion`.
+
+- **A click on the ring pauses or resumes** (2026-12-12; it replaces the click-through indicator).
+- **A button opens the app window.** It slides out next to the ring while the cursor is on the ring, and it stays for 4 s after a click on the ring. The rest of the overlay stays click-through.
+- **The dot** (`level.rs`): each 50 ms, the loudness of the newest 50 ms, placed between the quietest and the loudest level of the last seconds. So a quiet score and a loud video beat the same. The dot grows at once and shrinks one size each 50 ms. Rust sends `level-changed` only when the size changes.
+- **Before the first-run screen is done there is no overlay** (§3.7).
 
 **As built (M7): on macOS** the corner is the corner of the screen that has the front app's window, in the visible frame (below the menu bar, above the Dock). When that window fills its screen (a full-screen video), the corner is the real corner of the screen, and a top corner sits below the notch. See §5.5.
 
@@ -84,15 +91,15 @@ Accent colour: `#FF6A5F`. Overlay font: Segoe UI Variable. All motion respects `
 - If the song is already a favourite, the card appears with the heart already filled in.
 - Hovering the card pauses its fade-out timer.
 - Clicking must **not** take focus from the video (`WS_EX_NOACTIVATE`; a non-activating panel on macOS), so the player stays fullscreen.
-- Only the card is clickable, and only while visible. The indicator and the rest of the overlay stay click-through.
+- Only the card is clickable while it is visible. Without the card, the ring and its button are (§3.1).
 - Hotkey `Ctrl+Alt+H` (the same keys on a Mac keyboard: Ctrl+Option+H) hearts or un-hearts the most recent match. Songs can also be hearted later from History.
-- **Decision (M5): `Ctrl+Alt+H` shows the card of that song again**, with the new heart. With no card, the user can't see what the hotkey did. "The most recent match" is the last song that got a card in this run of Tune, so the hotkey does nothing between a start and the first song.
+- **Decision (M5): `Ctrl+Alt+H` shows the card of that song again**, with the new heart. With no card, the user can't see what the hotkey did. "The most recent match" is the last song that got a card in this run of Tune, so the hotkey does nothing between a start and the first song. The card opens at once, with no note before it.
 
 ### 3.3 When a song is found again
 
 - **Same track still playing, or back within 10 minutes:** nothing happens. No card and no count change.
 - **Found again later:** the card shows as normal (heart pre-filled if it's a favourite). The existing row is updated: `last_found_at = now` (it moves to the top), `last_source_app` updates, and `times_found += 1`.
-- **Decision (M3): a manual identify (`Ctrl+Alt+I`, tray) always shows the card**, also inside the 10 minutes. The count rule stays: the same song again in less than 10 minutes doesn't change its row.
+- **Decision (M3): a manual identify (`Ctrl+Alt+I`) always shows the card**, also inside the 10 minutes. The count rule stays: the same song again in less than 10 minutes doesn't change its row.
 - The **Found ×N** count appears only in the app window, never on the overlay card.
 - Nothing is ever deleted automatically. The user can remove a song manually: a right-click on its row (or the context-menu key) shows "Remove … from your history?" with Cancel and Remove.
 
@@ -100,11 +107,11 @@ Accent colour: `#FF6A5F`. Overlay font: Segoe UI Variable. All motion respects `
 
 Tabs: **History**, **Favourites**, **Apps**, **Settings**.
 
-**Decision (M5):** the window starts hidden. The tray's History, Favourites and Settings items show it on that tab, and a close hides it. **Settings is a fourth tab**: the mockup has no settings screen.
+**Decision (2026-12-12):** the window starts out of the way. The button next to the ring, the Dock icon (macOS), the taskbar button (Windows) and a second start of Tune show it, on the tab it was on. A close puts it away and Tune goes on. **Settings is a fourth tab**: the mockup has no settings screen.
 
 - **History:** every song ever found, one row per song. **Favourites:** songs with a heart. Both lists use the same row design.
 - **Row:** cover art · title · artist · album · source-app pill · Spotify / YouTube search links · last found (day + time) · **Found ×N** · clip control · heart toggle.
-- **Song clip (M5.5):** a round button left of the heart plays Apple's free clip of that song (30 to 90 s), so the user can check that the match is correct. A ring round the button shows the progress.
+- **Song clip (M5.5):** a round button left of the heart plays Apple's free clip of that song (30 to 90 s), so the user can check that the match is correct. A ring of pixels round the stop sign shows the progress.
   - One clip plays at a time. A click on a different row starts that clip. A click on the clip that plays stops it: there is no pause, no seek and no volume control (`PREVIEW_VOLUME` in `usePreview.ts` is the one knob).
   - At the end of the clip the control goes back to idle.
   - A song with no clip has an empty place there, so the hearts stay in line. A clip that does not load loses its control until the window loads again, with no error text.
@@ -115,6 +122,14 @@ Tabs: **History**, **Favourites**, **Apps**, **Settings**.
 - **Sort menu:** Last found (default) · First found · Most found · Title A–Z · Artist A–Z. When sorting by First found, rows show the first found date instead. Search and sort apply to both tabs. The sort choice is remembered between launches.
 - Empty states: "No songs found yet." / "No favourites yet. Click ♡ on a song card to save it here." / "No songs match "…"."
 - Export to CSV: a button on the Settings tab. It writes all songs to `tune-songs.csv` in the Downloads folder and shows the file in Explorer. No save dialog, so no dialog plugin. On macOS the file shows in Finder. M6 kept this (Adam did not answer the question; Claude took the default). (Spotify playlist export is a later feature.)
+
+**Decision (2026-12-12): the app window has the pixel look too.** Adam asked for the whole UI to match the ring.
+
+- The window is light: a cream ground, flat colours, square corners. The selected tab has the stripe of the song card. The old dark colours and the coral accent are gone, and there is no dark version.
+- The title bar is orange. macOS: a transparent title bar over an orange window. Windows 11: `DWMWA_CAPTION_COLOR`. Windows 10 has no such colour, so its title bar stays white.
+- `src/pixels.ts` has the shapes and the five colours for both windows. `src/app/icons.tsx` draws each icon from square cells: no icon files and no pixel font.
+- The clip control is the ring in small: its 24 cells fill up clockwise while the clip plays, round a stop sign.
+- A heart that is off is an outline, so the state is not only a colour. A song with no cover shows the note of the overlay on one of the four lighter colours; an app shows its first letter on one.
 
 ### 3.5 Apps tab: choosing what to listen to
 
@@ -129,17 +144,19 @@ Apps are matched by executable name (e.g. `chrome.exe`). Show a "Playing now" ma
 
 **As built (M5).** The list is the apps with an audio session now, plus each app that is ticked in one of the two modes. It reloads each 2 s while the tab is open. A change starts capture again with the new apps. Ticked by default in "Only these apps": Chrome, Edge, Firefox, Brave, Opera, Vivaldi and VLC. A streaming app (Netflix, Prime Video, Disney+) shows in the list when it plays, and the user ticks it there: their executable names are not in the code. An app shows a short name from a small table, or its file name. A call app that plays shows "Playing now", not the mockup's "In a call": Tune can't know that a call is on.
 
-### 3.6 Tray and settings
+### 3.6 App icon and settings
 
-- **Tray menu:** Pause / Resume · Identify now · History · Favourites · Settings · Quit. The tray icon mirrors the listening state.
+- **Decision (2026-12-12): a normal app icon, and no tray icon.** Adam asked for the Dock icon instead of the menu bar icon. The app icon is the pixel ring (`icons/icon.svg`).
+  - **macOS:** Tune has a Dock icon and the standard menus. A close hides the window. Quit is in the menu (Cmd+Q) and in the Dock.
+  - **Windows:** Tune has a taskbar button. A hidden window has none, so the window starts minimised and a close minimises it. Claude chose this; Adam did not answer it point by point.
+  - **Quit** is also a button on the Settings tab. Windows needs it, because a close does not stop Tune there.
+  - The tray menu's "Identify now" is the hotkey only.
 - **Settings:** card duration, corner position, sensitivity, hotkeys (`Ctrl+Alt+M` pause, `Ctrl+Alt+I` identify now, `Ctrl+Alt+H` heart last match), start with Windows.
-- **As built (M7): on macOS** the switch is "Start at login", and Tune waits in the menu bar, not the tray. The hotkeys are the same keys (Ctrl+Alt on Windows is Ctrl+Option on a Mac keyboard). Tune is an accessory app: no Dock icon and no Cmd+Tab entry (`LSUIElement` in `Info.plist`, and the activation policy set in code, so `tauri dev` has none either).
-- **As built (M5):** card time (2 to 15 s), corner (four choices) and sensitivity (0.2 to 0.8; music plays when the mean score is `1 - sensitivity` or more, so the default 0.5 is M4's threshold). The tray's tooltip says the state ("Tune: listening"); there is one tray icon for all states.
+- **As built (M7): on macOS** the switch is "Start at login". The hotkeys are the same keys (Ctrl+Alt on Windows is Ctrl+Option on a Mac keyboard).
+- **As built (M5):** card time (2 to 15 s), corner (four choices) and sensitivity (0.2 to 0.8; music plays when the mean score is `1 - sensitivity` or more, so the default 0.5 is M4's threshold).
 - **Decision (M5, replaced): the hotkeys are fixed.** Each hotkey registers on its own, so a hotkey that a different app owns does not stop the others. "Start with Windows" arrives in M6 with autostart.
-- **As built (M6): a tray icon for each state.** Rust draws four 32 px icons on the dark square of the app icon: an accent ring (listening), the ring with a dot (hearing music), a grey ring with an accent arc (identifying) and a grey ring (paused). No icon files. The icon changes at the same place as the tooltip.
-- **As built (M7): a template menu bar icon on macOS.** A coloured icon on a dark square looks out of place in the menu bar, so Rust draws four 36 px *template* images (black, only the alpha counts; the menu bar tints them for light and dark). The four states differ by shape and strength, not by colour: a ring (listening), the ring with a dot (hearing music), a faint ring with a full arc over the top quarter (identifying) and a faint ring (paused). `icon_as_template` is on for macOS only.
 - **As built (M6): "Start with Windows"** (on macOS "Start at login", §5.6) is a switch on the Settings tab and on the first-run screen, off by default. `tauri-plugin-autostart` writes the Run key of the current user, and that key is the only record: `settings.json` has no field for it. Tune starts with no window, so the autostart needs no argument. Adam did not answer the question about the default; Claude took "off".
-- **As built (M6): one Tune at a time** (`tauri-plugin-single-instance`). A second start shows the app window of the first Tune and then stops. A debug build and an installed Tune have the same identifier, so `npm run tauri dev` shows the window of an installed Tune that runs: quit that Tune first.
+- **As built (M6): one Tune at a time** (`tauri-plugin-single-instance`). A second start shows the app window of the first Tune and then stops. macOS itself does not start a second one: it sends `RunEvent::Reopen` to the first, and Tune shows the window on that too (2026-12-12). A debug build and an installed Tune have the same identifier, so `npm run tauri dev` shows the window of an installed Tune that runs: quit that Tune first.
 - **Decision (2026-11-16): the user can change the three hotkeys.** `settings.json` keeps them as text (`key_identify`, `key_heart`, `key_pause`; the defaults are the keys above). In the Settings tab, a click on a hotkey and then a key press sets a new one. A hotkey needs Ctrl or Alt, and the key is a letter, a digit or an F key. Tune registers the new hotkey before it saves: if a different app owns that hotkey, the old one stays and the tab says why. The tab also marks a hotkey that did not register at the start. The two debug hotkeys stay fixed.
 
 ### 3.7 First run (M6)
@@ -149,18 +166,18 @@ The mockup has no first-run screen. Adam picked the look on 2026-11-23: two step
 - **Step 1, "What Tune listens to":** only the apps you tick and never the microphone; only a fingerprint goes to Shazam; no audio on disk (12 s in memory); the ring shows whenever Tune listens.
 - **Step 2, "Pick your apps":** the list of the Apps tab ("Only these apps"), the "Start with Windows" switch, Back, and "Start listening".
 - `settings.json` has `welcomed` (default `false`). While it is `false`, the app window shows this screen in place of the tabs, and the window opens at each start.
-- **Decision (M6): Tune does not capture before the user clicks "Start listening".** Until then Tune is paused: no capture and no indicator (hard constraint 5 holds). The tray's Resume and the pause hotkey show the app window and start nothing. The `finish_welcome` command is the only way to set `welcomed`; `set_settings` keeps the old value. Adam did not answer this question; Claude took the private side.
+- **Decision (M6): Tune does not capture before the user clicks "Start listening".** Until then Tune is paused: no capture and no overlay (hard constraint 5 holds). The pause hotkey shows the app window and starts nothing. The `finish_welcome` command is the only way to set `welcomed`; `set_settings` keeps the old value. Adam did not answer this question; Claude took the private side.
 - A PC with a `settings.json` from before M6 shows the screen one time, because the field is new.
 - **Step 2 does not scroll as a whole** (Adam, 2026-11-23). The heading stays at the top, and the "Start with Windows" row and the buttons stay at the bottom. Only the app list scrolls, in its own box. Below about 410 px of window height the screen scrolls as a fallback, so each control stays in reach.
 - **Installer (M6):** for the current user, in `%LOCALAPPDATA%\Tune`, with no administrator rights. It shows the GPL and installs `LICENSE` and `yamnet-LICENSE.txt`. The uninstaller removes the `Tune` value of the Run key. Its "delete app data" option removes the WebView2 data (`com.adamtweedie.tune`) but not `%APPDATA%\Tune`, so the song history stays; the README says so.
 - **Installer (M7):** on macOS Tune is an `.app` in a `.dmg`, with no installer and no administrator rights. See §7.
-- A paused Tune has no visible overlay, so `taskkill /PID` with no `/F` does not stop it (seen in the M6 test). The tray's Quit does. A test must send `WM_CLOSE` to the overlay window.
+- Since 2026-12-12 a paused Tune shows its overlay, so `taskkill /PID` with no `/F` should stop it too (not tested). Before the first-run screen is done it does not.
 
 ---
 
 ## 4. Architecture
 
-All audio work happens in the Rust backend. The React frontend only displays results. It receives events from Rust (`state-changed`, `track-identified`, `card-hover`, `songs-changed`, `settings-changed`, `show-tab`, `app-hidden`) and sends commands back (`toggle_favourite`, `set_card_rect`, `list_songs`, `remove_song`, `export_csv`, `open_search`, `list_apps`, `get_settings`, `set_settings`, `dead_hotkeys`, `finish_welcome`, `get_autostart`, `set_autostart`). Pause and identify are in the tray and on hotkeys, not commands. The frontend uses `@tauri-apps/api` for both.
+All audio work happens in the Rust backend. The React frontend only displays results. It receives events from Rust (`state-changed`, `track-identified`, `level-changed`, `overlay-hover`, `songs-changed`, `settings-changed`, `app-hidden`) and sends commands back (`toggle_favourite`, `set_boxes`, `toggle_pause`, `open_app`, `quit`, `list_songs`, `remove_song`, `export_csv`, `open_search`, `list_apps`, `get_settings`, `set_settings`, `dead_hotkeys`, `finish_welcome`, `get_autostart`, `set_autostart`). Identify is on a hotkey, not a command. The frontend uses `@tauri-apps/api` for both.
 
 ```mermaid
 flowchart LR
@@ -179,7 +196,6 @@ flowchart LR
   API --> EN
   EN -->|events| OV[Overlay window]
   EN --> DB[(SQLite)]
-  EN --> TR[Tray]
 ```
 
 Threads: one capture thread per selected app, one DSP/classifier worker, and one Tokio task for the engine and network calls. Capture threads push into a lock-free ring buffer. Nothing downstream may block them.
@@ -255,27 +271,27 @@ Each capture thread pushes into its own lock-free SPSC queue (`ringbuf`, 2 s). A
 - **Signature (M2):** a port of SongRec's `algorithm.rs` and `signature_format.rs` (encode only), using `rustfft`. The Hanning window is computed instead of SongRec's 2,048-line table. Checked against SongRec's own test clip: 235 of the 255 peaks in a real Shazam signature of that clip match ours exactly, and Shazam identifies the clip from our signature.
 - The algorithm looks 46 FFT passes back, so the last 0.37 s of a clip adds no peaks. SongRec has the same limit.
 - **Request (M2):** the location and timezone in the request are SongRec's fixed values, never the user's. 10 s timeout. A fingerprint of 8 s is a few KB.
-- `Ctrl+Alt+I` and the tray's "Identify now" show the result as a card (M3) and log it. Only one identify runs at a time. A hotkey that another app already owns is logged, not fatal: the tray still works.
+- `Ctrl+Alt+I` shows the result as a card (M3) and logs it. Only one identify runs at a time. A hotkey that another app already owns is logged, not fatal: the ring still works.
 - **Clip URL (M5.5):** `Track` has `preview_url`. It is the `uri` of the first `track.hub.actions` item with `"type": "uri"` in Shazam's reply, so it is the clip of the exact track that Shazam found. Tune keeps it only if it starts with `https://audio-ssl.itunes.apple.com/`: the reply is network data, and the app window plays this URL. A track with no Apple Music entry has no such action. Not used: Apple's search API (it finds by text, so it can return a different version of the song), and a Shazam lookup by track key (`404` on 2026-10-05).
 - Network test: `identifies_a_real_song` sends one real fingerprint. It needs `TUNE_TEST_PCM` (see CLAUDE.md) and is skipped without it.
 
 ### 5.5 Overlay: `overlay/` + `src/overlay/`
 
-`overlay/mod.rs` holds the state that the rest of the app sets (paused, corner, card box) and builds the window; `overlay/windows.rs` and `overlay/macos.rs` keep it in its corner and show or hide it. The text below is about Windows until "macOS (M7)".
+`overlay/mod.rs` holds the state that the rest of the app sets (paused, hidden, corner, click boxes) and builds the window; `overlay/windows.rs` and `overlay/macos.rs` keep it in its corner and show or hide it. The text below is about Windows until "macOS (M7)".
 
 - A Tauri window: no decorations, transparent, always on top, hidden from the taskbar, `focusable: false`, no shadow.
 - Win32 extended style `WS_EX_NOACTIVATE` (plus `WS_EX_TOOLWINDOW`), so it can never take focus, even when clicked.
-- Click-through by default (`WS_EX_TRANSPARENT | WS_EX_LAYERED`). While the card is visible, Rust polls the cursor position (~30 ms). When the cursor is over the card rectangle, click-through is switched off; when it leaves or the card fades, it's switched back on.
+- Click-through by default (`WS_EX_TRANSPARENT | WS_EX_LAYERED`). When the cursor is over a box that takes clicks (the ring, its button or the card), click-through is switched off; when it leaves, it's switched back on.
 - **After creation, never call Tauri/tao window setters on the overlay** (`show`, `hide`, `set_ignore_cursor_events`, `set_position`…). tao re-applies all its cached flags on any setter call, and after the first show it uses `SW_SHOW`, which activates the window. All show/hide/move/restyle goes through Win32 (`ShowWindowAsync(SW_SHOWNOACTIVATE)`, `SetWindowPos(SWP_NOACTIVATE)`, `SetWindowLongPtrW`). tao also adds `WS_EX_APPWINDOW`, which puts the window in Alt+Tab; we strip it. (Found in M0.)
 - Positioned in the bottom-right of the **work area** of the monitor containing the foreground window (`MonitorFromWindow(GetForegroundWindow())`). A watcher thread polls every 250 ms, repositions on change, and re-asserts topmost when the foreground window changes.
-- The React component animates indicator → card → indicator, pauses its timer on hover, and calls `toggle_favourite` on click.
-- **Card hit test (M3):** when the card shows, the overlay sends its box (CSS px) with `set_card_rect`, and `null` when it hides. The watcher thread then polls every 30 ms instead of 250 ms. Rust, not the webview, decides "hover": a click-through window gets no mouse events, so the webview can't see the cursor leave. Rust sends `card-hover` (true/false) and the card pauses its timer on it.
-- `state-changed` carries `listening`, `music`, `identifying` or `paused`. `track-identified` carries `key`, `title`, `artist` and `favourite`.
+- The React component (`Overlay.tsx`) shows the ring, the note and the card, pauses the card's timer on hover, and calls `toggle_pause`, `open_app` and `toggle_favourite` on clicks. `ring.ts` draws the ring on a 30 x 30 canvas. It draws only when a pixel can change: 5 times a second while listening, not at all in a pause or between two sizes of the dot.
+- **Hit test (M3, changed 2026-12-12):** the overlay sends the boxes that take clicks (CSS px) with `set_boxes`: the card, or the ring and (while it shows) its button. Rust, not the webview, decides "hover": a click-through window gets no mouse events, so the webview can't see the cursor leave. Rust sends `overlay-hover` with the index of the box or `null`. The watcher polls every 30 ms while the cursor moves and for 1 s after, and every 250 ms while it rests: the ring always takes clicks now, and a fast poll all day would keep the CPU awake.
+- `state-changed` carries `listening`, `music`, `identifying` or `paused`. `track-identified` carries `key`, `title`, `artist`, `favourite` and `found` (false for the heart hotkey, which opens the card with no note). `level-changed` carries 0 to 3.
 - The card has no background blur. A webview can only blur its own page, not the windows behind it.
 - **Decision (M3): make the window before `App::run`, not in a `setup` hook.** In `setup`, Tauri makes the window through a message and only logs a WebView2 failure: `build()` returns `Ok` and the first `hwnd()` fails with "the underlying handle is not available". Before `run`, `build()` returns the real error. All of the start code now runs there, so a start error shows a message box (a `setup` error is a panic).
 - **Start after a forced stop (M3):** a forced stop from a console (seen with Git Bash's `timeout`; `Stop-Process` doesn't cause it) can leave the old WebView2 browser process alive for about 50 s. In that time a new webview fails with `0x800700AA` ("The requested resource is in use"). `overlay::create` tries again each second for up to 90 s, then shows the error. Any other WebView2 error fails at once.
 - Debug builds only: `Ctrl+Alt+T` shows a test card with no Shazam request. It uses the real history, so it leaves one "Test card" row.
-- **Corner (M5):** the watcher puts the window in the corner from the settings, and the page gets `data-corner`, so the indicator sits in that corner and the card grows from it. `settings-changed` carries the settings; the overlay reads the corner and the card time.
+- **Corner (M5):** the watcher puts the window in the corner from the settings, and the page gets `data-corner`, so the ring sits in that corner and the card grows from it. `settings-changed` carries the settings; the overlay reads the corner and the card time.
 - **Close (M5):** there are two windows now, so a close of the overlay (`taskkill` sends one) no longer ends the app by itself. Capture must not run with no indicator (hard constraint 5), so a close of the overlay stops Tune.
 
 #### macOS (M7)
@@ -286,12 +302,11 @@ Code: `overlay/macos.rs`. AppKit runs on the main thread only. The panel lives i
 - **Decision (M7): own code, not `tauri-nspanel`.** It is the same trick. Ours is about 100 lines; the crate is about 2,900.
 - **Never use Tauri setters on the overlay after creation** (the macOS side of the Win32 rule above). tao's `show()` calls `makeKeyAndOrderFront`. The panel is shown with `orderFrontRegardless`, hidden with `orderOut`, and moved with `setFrameOrigin`, all through AppKit.
 - **Level and Spaces.** The window level is the status window level: above the menu bar and the Dock, so above a full-screen video, and below pop-up menus, so another app's menu still opens over the card. The collection behaviour is `canJoinAllSpaces` + `fullScreenAuxiliary` + `stationary` + `ignoresCycle`: every Space, over full-screen apps, fixed in Mission Control and out of Cmd+`. The panel does not hide when the app deactivates, and "Hide" does not hide it (hard constraint 5).
-- **Accessory app.** `LSUIElement` in `Info.plist` and the accessory activation policy in code (for `tauri dev`, which has no bundle) mean no Dock icon.
+- **Regular app (2026-12-12).** Tune has a Dock icon, so it is no accessory app any more (`LSUIElement` and the accessory policy are gone). The panel is non-activating, so it should still show over the full-screen Space of another app. Not tested yet: check it before a release.
 - **Which screen.** The screen that holds the top normal-level window of the front app. The front app comes from `NSWorkspace.frontmostApplication`, its window from `CGWindowListCopyWindowInfo`, which gives bounds and owners with no Screen Recording permission (only titles need it). A window under 100 pt in either size is not counted. With no window, the main screen.
 - **Full screen.** A front window that fills its screen means full screen. The corner is then the real corner of the screen, and a top corner sits below the notch (`safeAreaInsets`). Otherwise the corner is in the visible frame.
-- **Click-through** is `ignoresMouseEvents`. The watcher reads the cursor with `NSEvent.mouseLocation`: each 30 ms while a card shows, each 250 ms otherwise, as on Windows. Placement runs each 250 ms. `accept_first_mouse` is on, so the first click reaches the heart although the window is never key.
-- **Launch activation.** tao activates the app when it finishes launching, and Tauri has no switch for that. In 5 s after the start, if Tune is active and has no key window, Tune hands activation back to the app that was in front. (The first-run screen is a key window, so Tune stays in front then.)
-- **Tray.** The menu bar icon is a template image (§3.6).
+- **Click-through** is `ignoresMouseEvents`. The watcher reads the cursor with `NSEvent.mouseLocation`: each 30 ms while it moves, each 250 ms otherwise, as on Windows. Placement runs each 250 ms. `accept_first_mouse` is on, so the first click reaches the heart although the window is never key.
+- **Launch activation.** tao activates the app when it finishes launching, and Tauri has no switch for that. In 5 s after the start, if Tune is active and has no key window, Tune hands activation back to the app that was in front. (The first-run screen is a key window, so Tune stays in front then.) With a Dock icon (2026-12-12), macOS often puts Tune in front before Tune can see which app was there. Then Tune hides itself (`NSApp.hide`): macOS picks the app before it, and the panel stays, because `canHide` is off.
 
 ### 5.6 Storage: `history.rs`
 
@@ -328,7 +343,7 @@ ALTER TABLE songs ADD COLUMN preview_url TEXT;   -- Apple's clip of the song
 - **Sort:** `last_found_at DESC` / `first_found_at DESC` / `times_found DESC, last_found_at DESC` / `title COLLATE NOCASE` / `artist COLLATE NOCASE, title COLLATE NOCASE`.
 - **Heart** sets `favourited_at`; un-heart clears it. `toggle_favourite(key)` returns the new state.
 - **Cover art** is cached on first find to `%APPDATA%\Tune\art\`. **Decision (M3):** M3 stores `art_url` only. The download and the cache arrive in M5, with the first screen that shows cover art.
-- **Cover art as built (M5):** after a find, Tune downloads `art_url` to `art\<track key>.jpg` and puts the path in `art_path`. At each start it does the same for each row that has a URL and no path (songs from before M5, or a download that failed). The request goes to the URL in Shazam's reply and carries no audio. Checks: `https` only, an `image/…` content type, 2 MB at most, and only letters and digits of the key in the file name. The app window shows the files through Tauri's asset protocol, which may read `art\` and nothing else. A song with no cover shows the mockup's coloured record.
+- **Cover art as built (M5):** after a find, Tune downloads `art_url` to `art\<track key>.jpg` and puts the path in `art_path`. At each start it does the same for each row that has a URL and no path (songs from before M5, or a download that failed). The request goes to the URL in Shazam's reply and carries no audio. Checks: `https` only, an `image/…` content type, 2 MB at most, and only letters and digits of the key in the file name. The app window shows the files through Tauri's asset protocol, which may read `art\` and nothing else. A song with no cover shows a pixel note (§3.4).
 - **Autostart on macOS (M7):** `tauri-plugin-autostart` writes a LaunchAgent for the user. Not exercised yet (§10).
 - **Remove** deletes the row and the cover file.
 - **CSV:** SQLite formats the times (`strftime`, local time). A field that starts with `=`, `+`, `-` or `@` gets a `'` in front, so a spreadsheet does not run a song name as a formula.
@@ -354,7 +369,7 @@ stateDiagram-v2
   Tracking --> Identifying: every 30s (song changed?)
   Tracking --> Listening: music stops > 5s
   Backoff --> HearingMusic: wait 15s, 30s, 60s
-  Listening --> Paused: hotkey / tray
+  Listening --> Paused: hotkey / click on the ring
   Paused --> Listening: resume
 ```
 
@@ -375,7 +390,7 @@ Expect roughly 40–60 recognition calls for a 2-hour film.
 - **When to ask:** music has played for 8 s with no gap, no earlier query is open, and the wait from the last answer is over. A gap in the music starts the 8 s again. The 3 s mean already covers short dips.
 - **The wait:** 30 s after a match. After a miss (no match, or an error): 15 s, 30 s, then 60 s for each miss after that. A match sets it back to 15 s. The wait continues through a gap in the music, so a score that comes and goes can't cause many calls.
 - **A new find:** a song that Tune did not hear in the last 10 minutes. Each match of a song starts its 10 minutes again, so a song that plays for a long time, or a theme that comes back each few minutes, shows one card. Only a new find shows the card and goes to the history. The list of heard songs is in memory: after a restart a song can show again, but the history's own 10-minute rule still holds the count.
-- A manual identify (`Ctrl+Alt+I`, tray) goes through the same engine: it always shows its card, and the engine then knows the song, so no second card follows.
+- A manual identify (`Ctrl+Alt+I`) goes through the same engine: it always shows its card, and the engine then knows the song, so no second card follows.
 - The indicator shows `identifying` while a query is open, else `music` while the classifier hears music, else `listening`.
 - **Decision (M4): the card shows on the first match.** Shazam gives no confidence score. A second query that checks the `offset` could confirm a match, but it costs a second request and about 10 s more for each card. The music gate removes the main cause of wrong matches (queries on speech and noise). Add the check if the film test shows wrong cards.
 - Not built: a longer clip when the speech score is high (§10). The first wait of 15 s is the "retry with a fresh clip".
@@ -395,7 +410,7 @@ Expect roughly 40–60 recognition calls for a 2-hour film.
 | Recognition | SongRec-derived Shazam signature (`rustfft`, `crc32fast`, `base64`) + `reqwest` with Windows' own TLS (`native-tls`), `serde_json`, `uuid` |
 | Storage | `rusqlite` (bundled); settings as JSON with `serde` + `serde_json` |
 | Frontend | React + TypeScript (strict) + Vite, `@tauri-apps/api` (events and commands) |
-| Tauri plugins | tray-icon, global-shortcut, autostart and single-instance (M6, both used from Rust only, so no npm package). The `protocol-asset` feature shows the cover files (it adds the `http-range` crate). |
+| Tauri plugins | global-shortcut, autostart and single-instance (M6, both used from Rust only, so no npm package). The `protocol-asset` feature shows the cover files (it adds the `http-range` crate). |
 | Versions | The `tauri` crate and `@tauri-apps/api` must have the same minor version, or `npm run tauri build` stops ("Found version mismatched Tauri packages"). **Decision (M6): stay on Tauri 2.11.** `tauri` 2.12 needs `windows` 0.62, and Tune's capture and overlay code uses 0.61 (one copy of the bindings, see §5.1); a try with 2.12 stopped at an `HWND` type error in `overlay.rs`. So `package.json` has `@tauri-apps/api` `~2.11.1`, and `Cargo.toml` has `tauri-plugin-single-instance` `~2.4.5` and `tauri-plugin-autostart` `~2.5.1`, the last versions for Tauri 2.11. Move to 2.12 as one change: `tauri`, the two plugins, `windows` 0.62 and `@tauri-apps/api` together. |
 | Packaging | Windows: NSIS installer via the Tauri bundler. Unsigned (SmartScreen warning is acceptable for an OSS project). macOS (M7): `.app` and `.dmg` (`tauri.macos.conf.json`, `icons/icon.icns`, `Info.plist`), ad-hoc signed by the linker and not notarised, because an Apple Developer ID costs money. Gatekeeper warns on the first open; the user opens it with right-click → Open, or in System Settings → Privacy & Security. |
 | Releases | **Decision (2026-12-05):** the `Release` workflow (`.github/workflows/release.yml`) builds both installers on GitHub's runners (`windows-latest`, and `macos-latest` for Apple Silicon) and attaches them to the GitHub release of a `v…` tag. The two builds can't be made on one machine, because each platform's code compiles only there. The tag must match the version in `tauri.conf.json`. The repository is public, so the runs are free. |
@@ -422,13 +437,14 @@ tune-song-overlay/
 ├─ README.md
 ├─ docs/
 │  ├─ DESIGN.md                 # this file
-│  └─ mockup.html               # visual reference
+│  ├─ mockup.html               # visual reference: app window layout
+│  └─ pixel-ring.html           # visual reference: the look, and the overlay
 ├─ scripts/                     # one-off tooling (e.g. YAMNet → ONNX)
 ├─ src-tauri/
 │  ├─ src/
-│  │  ├─ main.rs                # start, tray, hotkeys, classifier worker, identify
+│  │  ├─ main.rs                # start, hotkeys, classifier worker, identify
 │  │  ├─ commands.rs            # Tauri commands
-│  │  ├─ platform.rs            # error box, open URL, reveal file (Windows and macOS)
+│  │  ├─ platform.rs            # error box, open URL, reveal file, app window (Windows and macOS)
 │  │  ├─ audio/
 │  │  │  ├─ mod.rs              # AudioSource trait, PlatformSource, default and call app lists
 │  │  │  ├─ windows/
@@ -450,22 +466,24 @@ tune-song-overlay/
 │  │  │  ├─ mod.rs              # Recogniser trait, Track type
 │  │  │  └─ shazam/             # signature + client (credits SongRec)
 │  │  ├─ engine.rs              # when to ask Shazam, what is a new find
+│  │  ├─ level.rs               # loudness of the music: the size of the dot
 │  │  ├─ history.rs             # SQLite: upsert, list, search, sort, CSV
 │  │  ├─ settings.rs            # settings.json
 │  │  └─ overlay/
-│  │     ├─ mod.rs              # shared state (paused, corner, card box), window builder
+│  │     ├─ mod.rs              # shared state (paused, hidden, corner, click boxes), window builder
 │  │     ├─ windows.rs          # positioning, NOACTIVATE, click-through
 │  │     └─ macos.rs            # M7: NSPanel, level, Spaces, screen, click-through
 │  ├─ capabilities/overlay.json # both windows may listen for events, nothing more
 │  ├─ models/                   # yamnet.onnx + yamnet-LICENSE.txt (Apache-2.0)
 │  ├─ tauri.conf.json
 │  ├─ tauri.macos.conf.json     # M7: app + dmg bundle, icns icon
-│  ├─ Info.plist                # M7: NSAudioCaptureUsageDescription, LSUIElement
+│  ├─ Info.plist                # M7: NSAudioCaptureUsageDescription
 │  └─ icons/icon.icns           # M7
 ├─ overlay.html, app.html       # one page for each window
 └─ src/
-   ├─ overlay/                  # indicator + card
-   └─ app/                      # App (tabs, search, sort), SongList, usePreview (song clip), Apps, Settings, platform.ts (isMac, wording for the platform), names.ts (app names)
+   ├─ pixels.ts                 # shapes and colours for both windows
+   ├─ overlay/                  # ring (ring.ts) + card
+   └─ app/                      # App (tabs, search, sort), SongList, usePreview (song clip), Apps, Settings, platform.ts (isMac, wording for the platform), names.ts (app names), icons.tsx (pixel icons)
 ```
 
 ---
@@ -497,7 +515,7 @@ Build **one milestone at a time**. Each ends with a manual check that the user r
 | Accuracy with music under dialogue | High | Prefer longer clips when the speech score is high; retry once with a fresh clip before backing off. |
 | Calls inside a selected browser | Medium | Capture is per app, so a Meet tab in Chrome would be captured. Document it; consider auto-pausing when the browser uses the mic. |
 | A call app that a selected browser starts | Medium | Not checked on a real PC. A stream takes the browser's whole process tree. If a link in the browser starts Zoom or Teams as a child process, the call is in that tree. "All apps except" already leaves such a tree out (M5). "Only these apps" does not: the same check there would stop the browser's capture while the call app runs. Decide before M6. |
-| A hotkey belongs to a different app | Low | Seen in M5: `Ctrl+Alt+M` was taken on the dev PC. Tune logs it and the tray's Pause works. Since 2026-11-16 the Settings tab marks that hotkey and the user can set a different one. |
+| A hotkey belongs to a different app | Low | Seen in M5: `Ctrl+Alt+M` was taken on the dev PC. Tune logs it and a click on the ring pauses too. Since 2026-11-16 the Settings tab marks that hotkey and the user can set a different one. |
 | A reused process ID makes an app look like Tune's child | Low | The own-tree rule (M5.5) and `except_roots` trust the parent process IDs. Windows uses an ID again after a process ends. If an app's parent ended and Tune then got that parent's ID, the app gets no capture until Tune or the app starts again. Fix if seen: compare the process start times. |
 | Autostart path with a space | Low | Not checked on a real PC. `tauri-plugin-autostart` 2.5.1 writes the exe path to the Run key with no quotes (seen in the M6 test). A Windows user name with a space puts a space in `%LOCALAPPDATA%\Tune\tune.exe`. Windows normally finds such a path, but check it in the clean-install test. Fix if seen: write the Run key value in Tune with quotes, or move to Tauri 2.12 and the newer plugin. |
 | Process loopback on older Windows 10 | Medium | Check the build at startup; show a clear message. |
@@ -513,7 +531,7 @@ Build **one milestone at a time**. Each ends with a manual check that the user r
 
 **Open questions**
 
-- Should the indicator be clickable (e.g. click to pause)? Current answer: no. Only the card is clickable.
+- Should the indicator be clickable (e.g. click to pause)? Yes, since 2026-12-12: a click on the ring pauses or resumes (§3.1).
 - When selected apps are running but silent, show the Listening ring? Current answer: yes, because capture is running.
 - Keep each individual sighting (time + source app) per song? Current answer: not for v1.
 - Should hearting add the song to a Spotify playlist? Later.

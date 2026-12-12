@@ -2,7 +2,7 @@
 
 Tune is a desktop app for Windows and macOS 14.2 or later (Tauri v2 + Rust + React/TS) that captures audio from **selected apps only**, detects music locally, identifies songs, and shows a discreet card in the bottom-right corner over whatever the user is watching.
 
-**Read `docs/DESIGN.md` before starting any task.** It is the spec. `docs/mockup.html` is the visual reference for the overlay and app window. Match it.
+**Read `docs/DESIGN.md` before starting any task.** It is the spec. `docs/pixel-ring.html` is the visual reference for the look (colours, pixels, the overlay), and `docs/mockup.html` for the layout of the app window. Match them.
 
 ## How we work
 
@@ -17,7 +17,7 @@ Tune is a desktop app for Windows and macOS 14.2 or later (Tauri v2 + Rust + Rea
 2. **Only selected apps.** Never fall back to whole-system loopback, or on macOS to a global tap.
 3. **No raw audio leaves the machine.** Only fingerprints are sent to recognition services.
 4. **No audio on disk** in release builds. A debug WAV dump must be behind `#[cfg(debug_assertions)]`.
-5. **Indicator visible whenever capture is running.** If capture is paused or stopped, the indicator is hidden.
+5. **Ring visible whenever capture is running.** If capture is paused, a pause sign takes the place of the ring. Before the first-run screen is done, there is no overlay and no capture. The ring must never show while capture is off, and capture must never run without it.
 6. **The overlay must never take focus.** On Windows it uses `WS_EX_NOACTIVATE` and is non-focusable. On macOS it is a non-activating `NSPanel` that can't become key or main, and after creation it is shown, hidden and moved through AppKit only, never through Tauri window setters. Anything that could activate the overlay window is a bug.
 7. **Windows and macOS only.** Don't write Linux code. Keep platform code behind the `AudioSource` trait, in `overlay/{windows,macos}.rs` and in `platform.rs`. Code under `cfg(windows)` can't be compiled on a Mac, and code under `cfg(target_os = "macos")` can't be compiled on Windows, so change it with care and say which side you could not build.
 8. **No API keys, accounts or paid services.** Recognition uses Shazam via the SongRec approach. Don't add other recognition providers without asking.
@@ -26,7 +26,7 @@ Tune is a desktop app for Windows and macOS 14.2 or later (Tauri v2 + Rust + Rea
 
 - **Rust:** stable (MSVC toolchain on Windows). `cargo fmt` and `cargo clippy -- -D warnings` must pass. Use `thiserror` for library errors and `anyhow` at the edges. No `unwrap()` outside tests, except for truly impossible cases (add a comment).
 - Audio threads must never block: no locks, allocation or I/O in capture callbacks. Use the lock-free ring buffer.
-- **Frontend:** React + TypeScript `strict`, Vite. Keep it plain (CSS modules or plain CSS with tokens from the mockup). No UI framework unless agreed.
+- **Frontend:** React + TypeScript `strict`, Vite. Keep it plain (CSS modules or plain CSS with the tokens in `app.css` and `overlay.css`). No UI framework unless agreed.
 - Tauri: commands in `commands.rs`, events named in kebab-case (`state-changed`, `track-identified`, `songs-changed`).
 - **Dependencies:** don't add a crate or npm package without a one-line reason in the plan. Prefer well-maintained, widely used ones.
 - **Licence:** GPL-3.0. Shazam signature code adapted from SongRec lives in `src-tauri/src/recognise/shazam/` with a header crediting https://github.com/marin-m/SongRec.

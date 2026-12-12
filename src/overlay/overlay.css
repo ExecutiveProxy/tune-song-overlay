@@ -1,9 +1,16 @@
-/* Tokens, indicator and card styles follow docs/mockup.html. */
+/* The ring, its button and the card follow docs/pixel-ring.html. ring.ts draws the ring. */
 :root {
-  --accent: #ff6a5f;
-  --ring: rgba(238, 240, 243, 0.6);
+  --yellow: #ffd800;
+  --amber: #ffaf00;
+  --orange: #ff8205;
+  --red: #fa500f;
+  --deep: #e10500;
+  --ink: #1e1a17;
+  --cream: #fff6df;
   --ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
-  --edge: 12px; /* gap between the indicator and the work-area corner */
+  --edge: 12px; /* gap between the ring's box and the corner of the work area */
+  --ring: 45px; /* 15 cells of 3 px, so each cell is sharp */
+  --gap: 6px;
 }
 html,
 body {
@@ -14,10 +21,22 @@ body {
   user-select: none;
   font-family: var(--ui);
 }
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+svg {
+  display: block;
+  shape-rendering: crispEdges;
+}
 /* The corner setting. `inset` is top, right, bottom, left. Rust puts the window in the
    same corner of the screen. */
 #root {
   position: fixed;
+  width: var(--ring);
+  height: var(--ring);
   inset: auto var(--edge) var(--edge) auto;
 }
 [data-corner="bottom-left"] #root {
@@ -30,187 +49,153 @@ body {
   inset: var(--edge) auto auto var(--edge);
 }
 
-/* ---------- Indicator ---------- */
-.dot {
-  width: 18px;
-  height: 18px;
-  box-sizing: border-box;
-  border-radius: 50%;
+/* ---------- Ring and button ---------- */
+.zone.away {
+  visibility: hidden;
+}
+.ring,
+.menu {
+  position: absolute;
+  top: 0;
+  width: var(--ring);
+  height: var(--ring);
+}
+.ring {
+  left: 0;
+}
+.ring canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+/* The button comes out from behind the ring, away from the edge of the screen. */
+.menu {
+  --out: calc(-1 * (var(--ring) + var(--gap)));
+  left: var(--out);
   display: grid;
   place-items: center;
-  opacity: 0.75;
-  transition:
-    opacity 0.25s,
-    transform 0.25s;
-}
-.dot[data-s="listening"] {
-  border: 2px solid var(--ring);
-}
-.dot[data-s="music"] {
-  border: 2px solid var(--accent);
-  background: rgba(255, 106, 95, 0.2);
-}
-.dot[data-s="music"]::before {
-  content: "";
-  width: 34%;
-  height: 34%;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.dot[data-s="identifying"] {
-  border: 2px solid rgba(238, 240, 243, 0.2);
-  border-top-color: var(--accent);
-  opacity: 0.9;
-}
-.dot.hide {
   opacity: 0;
-  transform: scale(0.6);
+  transform: translateX(calc(-1 * var(--out)));
+  pointer-events: none;
+  transition:
+    transform 0.2s steps(5),
+    opacity 0.05s 0.15s;
 }
-@keyframes pulse {
-  50% {
-    box-shadow: 0 0 0 5px rgba(255, 106, 95, 0.16);
-  }
+[data-corner$="left"] .menu {
+  --out: calc(var(--ring) + var(--gap));
 }
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+.open .menu {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition:
+    transform 0.2s steps(5),
+    opacity 0s;
+}
+.menu svg {
+  width: 33px;
+  height: 33px;
+  background: var(--ink);
+  fill: var(--cream);
+}
+/* Rust says what the cursor is over; :hover can stay on after the cursor leaves. */
+.menu.hover svg {
+  background: var(--red);
 }
 
 /* ---------- Song card ---------- */
 .card {
   position: absolute;
-  inset: auto 0 0 auto;
+  inset: auto 6px 6px auto;
   box-sizing: border-box;
-  font-size: 13px;
   width: max-content;
-  max-width: 22em;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.5em;
+  max-width: 290px;
+  display: flex;
+  gap: 14px;
   align-items: center;
-  padding: 0.45em 0.35em 0.5em 0.8em;
-  border-radius: 0.6em;
-  /* No backdrop-filter: a webview can't blur the other windows behind this one. */
-  background: rgba(18, 20, 25, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  color: #f1f2f5;
+  padding: 8px 10px 11px 14px;
+  background: var(--ink);
+  color: var(--cream);
+  font-size: 14px;
+  line-height: 1.3;
   cursor: pointer;
-  transform-origin: bottom right;
-  opacity: 0;
-  transform: scale(0.6) translateY(4px);
-  pointer-events: none;
+  visibility: hidden;
+  /* It opens from the edge of the screen. */
+  clip-path: inset(0 0 0 100%);
   transition:
-    opacity 0.28s ease,
-    transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2);
-  overflow: hidden;
+    clip-path 0.25s steps(7),
+    visibility 0.25s;
 }
-.card.show {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
-/* The card grows from the corner that the indicator is in. */
 [data-corner="bottom-left"] .card {
-  inset: auto auto 0 0;
-  transform-origin: bottom left;
+  inset: auto auto 6px 6px;
 }
 [data-corner="top-right"] .card {
-  inset: 0 0 auto auto;
-  transform-origin: top right;
+  inset: 6px 6px auto auto;
 }
 [data-corner="top-left"] .card {
-  inset: 0 auto auto 0;
-  transform-origin: top left;
+  inset: 6px auto auto 6px;
 }
-/* Rust sets .hover from the cursor position; :hover can stay on after the cursor leaves. */
-.card.hover {
-  border-color: rgba(255, 255, 255, 0.22);
+[data-corner$="left"] .card {
+  clip-path: inset(0 100% 0 0);
+}
+#root .card.show {
+  visibility: visible;
+  clip-path: inset(0);
 }
 .text {
   min-width: 0;
 }
 .t,
 .a {
-  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .t {
   font-weight: 600;
-  color: rgba(241, 242, 245, 0.92);
 }
 .a {
-  font-size: 0.9em;
-  color: rgba(241, 242, 245, 0.55);
+  font-size: 13px;
+  color: #cfc3b0;
 }
 .heart {
-  background: none;
-  border: 0;
-  padding: 0.35em;
-  border-radius: 50%;
-  font: inherit;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  color: rgba(241, 242, 245, 0.55);
-  transition:
-    transform 0.15s,
-    color 0.15s,
-    background 0.15s;
-}
-.heart:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  flex: none;
+  transition: transform 0.15s;
 }
 .heart svg {
-  width: 1.25em;
-  height: 1.25em;
-  display: block;
+  width: 27px;
+  height: 24px;
+  fill: #6d6054;
 }
-.heart svg path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-}
-.heart[aria-pressed="true"] {
-  color: var(--accent);
-}
-.heart[aria-pressed="true"] svg path {
-  fill: currentColor;
+.heart[aria-pressed="true"] svg {
+  fill: var(--red);
 }
 .heart.pop {
   transform: scale(1.25);
 }
+/* The countdown: the stripe gets shorter until the card closes. */
 .bar {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.06);
-}
-.bar i {
-  display: block;
-  height: 100%;
-  background: rgba(255, 106, 95, 0.45);
-  transform-origin: left;
+  inset: auto 0 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    var(--yellow) 20%,
+    var(--amber) 0 40%,
+    var(--orange) 0 60%,
+    var(--red) 0 80%,
+    var(--deep) 0
+  );
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .dot[data-s="music"] {
-    animation: pulse 1.6s ease-in-out infinite;
-  }
-  .dot[data-s="identifying"] {
-    animation: spin 0.9s linear infinite;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  /* Fade only: no scale, no pop. */
-  .dot,
+  .menu,
   .card,
   .heart {
-    transform: none !important;
+    transition: none !important;
+  }
+  .heart.pop {
+    transform: none;
   }
 }
