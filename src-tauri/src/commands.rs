@@ -4,7 +4,7 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::audio::{AppInfo, AudioSource, CALL_APPS};
+use crate::audio::{AppInfo, AudioSource, CALL_APPS, DEFAULT_APPS};
 use crate::history::{List, Songs};
 use crate::settings::Settings;
 use crate::{now_ms, overlay, platform, Capture};
@@ -112,7 +112,8 @@ pub struct AppRow {
 }
 
 /// The apps with an audio session now, plus each app that is ticked in one of the two
-/// modes (DESIGN.md §3.5).
+/// modes (DESIGN.md §3.5). Tune ticks some apps by itself: such an app has no row while it
+/// is not installed, and keeps its tick, so it is on from the day the user installs it.
 #[tauri::command(async)]
 pub fn list_apps(app: AppHandle) -> Result<Vec<AppRow>, String> {
     let cap = app.state::<Capture>();
@@ -121,7 +122,7 @@ pub fn list_apps(app: AppHandle) -> Result<Vec<AppRow>, String> {
     drop(source);
     let settings = crate::settings(&app);
     for exe in settings.only.iter().chain(&settings.except) {
-        if !apps.iter().any(|a| &a.exe == exe) {
+        if !apps.iter().any(|a| &a.exe == exe) && has_row(exe, platform::installed) {
             apps.push(AppInfo {
                 exe: exe.clone(),
                 name: None,
@@ -137,6 +138,13 @@ pub fn list_apps(app: AppHandle) -> Result<Vec<AppRow>, String> {
         playing: a.playing,
     };
     Ok(apps.into_iter().map(row).collect())
+}
+
+/// A ticked app with no audio session gets a row. An app that the user ticked always does:
+/// Tune can't tell for each app if it is installed, and a tick must not be out of sight.
+fn has_row(exe: &str, installed: impl Fn(&str) -> bool) -> bool {
+    let ours = DEFAULT_APPS.contains(&exe) || CALL_APPS.contains(&exe);
+    !ours || installed(exe)
 }
 
 #[tauri::command]
@@ -205,6 +213,15 @@ pub fn dead_hotkeys(app: AppHandle) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_app_that_tune_ticked_itself_needs_to_be_installed() {
+        for exe in [DEFAULT_APPS[0], CALL_APPS[0]] {
+            assert!(has_row(exe, |_| true));
+            assert!(!has_row(exe, |_| false));
+        }
+        assert!(has_row("the-users-own-player", |_| false));
+    }
 
     #[test]
     fn a_search_url_has_no_character_that_can_change_its_meaning() {
