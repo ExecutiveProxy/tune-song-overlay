@@ -78,7 +78,7 @@ Tune can add your favourites, or all songs, to a private playlist "Tune" in your
 4. To share the ID, add each person under **User Management**. Spotify permits five people and you.
 5. In Tune, open **Settings**, paste the client ID and click **Connect**. Log in on the page in your browser.
 
-Your earlier favourites go in too. Tune only adds songs and never takes one out. If you delete the playlist, Tune makes it again with the next song. To stop that, click **Disconnect**.
+Your earlier favourites go in too. If you un-heart a song, Tune takes it out of the playlist again (not with "All songs"). If you delete the playlist, Tune makes it again with the next song. To stop that, click **Disconnect**.
 
 You can connect Tune on more than one device to the same Spotify account. All of them use the one playlist, and a song goes in once. You can change the playlist's name, but keep its description: Tune on a new device finds the playlist by it. History and Favourites stay on each device.
 

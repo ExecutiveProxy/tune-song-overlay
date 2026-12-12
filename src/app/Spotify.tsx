@@ -84,7 +84,12 @@ export function Spotify({ settings, save }: { settings: Settings; save: Save }) 
       {connected && (
         <label className="field">
           <span>
-            Songs for Spotify<small>A song stays in the playlist if you un-heart it</small>
+            Songs for Spotify
+            <small>
+              {settings.spotify_all
+                ? "Each song that Tune finds goes in and stays in"
+                : "If you un-heart a song, it leaves the playlist"}
+            </small>
           </span>
           <select
             value={settings.spotify_all ? "all" : "liked"}

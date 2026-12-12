@@ -221,7 +221,8 @@ impl Spotify {
         (self.store)(None).context("couldn't remove the login")
     }
 
-    /// Sends each song that is due. An error stops the pass: the rest stays due.
+    /// Takes out each song that lost its heart, and adds each song that is due. An error stops
+    /// the pass: the rest stays due.
     async fn sync(
         &self,
         songs: &Songs,
@@ -238,9 +239,17 @@ impl Spotify {
                 ensure!(error.is_empty(), error);
                 return Ok(());
             };
-            let Some((key, title, artist)) = songs.next_for_spotify(&login.playlist, all())? else {
-                return Ok(());
+            let all = all();
+            // With "All songs" a song belongs in the playlist with or without its heart.
+            let remove = if all {
+                None
+            } else {
+                songs.next_to_remove(&login.playlist)?
             };
+            let add = songs.next_for_spotify(&login.playlist, all)?;
+            if remove.is_none() && add.is_none() {
+                return Ok(());
+            }
             if login.wait_until.is_some_and(|t| t > Instant::now()) {
                 bail!("Spotify got too many requests. Tune tries again later");
             }
@@ -261,6 +270,23 @@ impl Spotify {
                 }
                 continue;
             }
+            let items = format!("{}/playlists/{}/items", self.api, login.playlist);
+            if let Some((key, uri)) = remove {
+                if let Some(uri) = &uri {
+                    let body = json!({ "items": [{ "uri": uri }] });
+                    self.send(&token, self.http.delete(&items).json(&body))
+                        .await?;
+                    if let Some((_, tracks)) = &mut inside {
+                        tracks.remove(uri);
+                    }
+                    eprintln!("spotify: {uri} is out of the playlist");
+                }
+                songs.removed_from_spotify(&key)?;
+                continue;
+            }
+            let Some((key, title, artist)) = add else {
+                continue;
+            };
             let uri = self.find(&token, &title, &artist).await?;
             if let Some(uri) = &uri {
                 // Tune on a different device can have put the song in already. Shazam can also
@@ -273,8 +299,7 @@ impl Spotify {
                     }
                 };
                 if !tracks.contains(uri) {
-                    let url = format!("{}/playlists/{}/items", self.api, login.playlist);
-                    let add = self.http.post(url).json(&json!({ "uris": [uri] }));
+                    let add = self.http.post(&items).json(&json!({ "uris": [uri] }));
                     self.send(&token, add).await?;
                     tracks.insert(uri.clone());
                 }
@@ -283,7 +308,7 @@ impl Spotify {
                 "spotify: \"{title}\" by {artist}: {}",
                 uri.as_deref().unwrap_or("no match")
             );
-            songs.set_spotify(&key, &login.playlist, uri.as_deref())?;
+            songs.set_spotify(&key, &login.playlist, uri.as_deref(), all)?;
             changed();
         }
     }
@@ -1201,7 +1226,7 @@ mod tests {
         let songs = songs();
         // "Heroes" went to the old playlist, and "Nowhere" is the new liked song.
         songs
-            .set_spotify("Heroes", "p1", Some("spotify:track:h"))
+            .set_spotify("Heroes", "p1", Some("spotify:track:h"), false)
             .unwrap();
         assert_eq!(sync(&spotify, &songs, false), Ok(()));
         // The next liked song, a moment later.
@@ -1294,6 +1319,49 @@ mod tests {
             .filter(|l| l.starts_with("GET /playlists"))
             .count();
         assert_eq!(reads, 2);
+    }
+
+    #[test]
+    fn an_un_heart_takes_the_song_out_and_a_new_heart_puts_it_in_again() {
+        let (spotify, log) = fake_spotify(|target, _| match target {
+            "POST /api/token" => token(),
+            "GET /me/playlists?limit=50&offset=0" => {
+                (200, "", json!({ "items": [{ "id": "p1" }], "next": null }))
+            }
+            t if t.starts_with("GET /search") => {
+                let items = json!([item("Heroes", &["David Bowie"], "spotify:track:h")]);
+                (200, "", json!({ "tracks": { "items": items } }))
+            }
+            t if t.starts_with("GET /playlists/p1/items?") => {
+                (200, "", json!({ "items": [], "next": null }))
+            }
+            "POST /playlists/p1/items" | "DELETE /playlists/p1/items" => {
+                (200, "", json!({ "snapshot_id": "x" }))
+            }
+            _ => (404, "", Value::Null),
+        });
+        let songs = songs();
+        let changes = || -> Vec<String> {
+            let mut log = log.lock().unwrap();
+            let all = std::mem::take(&mut *log);
+            let change = |l: &String| l.starts_with("POST /playlists") || l.starts_with("DELETE");
+            all.into_iter().filter(change).collect()
+        };
+        let add = r#"POST /playlists/p1/items {"uris":["spotify:track:h"]}"#;
+        assert_eq!(sync(&spotify, &songs, false), Ok(()));
+        assert_eq!(changes(), [add]);
+
+        songs.toggle_favourite("Heroes", 10).unwrap();
+        // "All songs" keeps it.
+        assert_eq!(sync(&spotify, &songs, true), Ok(()));
+        assert!(changes().is_empty());
+        assert_eq!(sync(&spotify, &songs, false), Ok(()));
+        let out = r#"DELETE /playlists/p1/items {"items":[{"uri":"spotify:track:h"}]}"#;
+        assert_eq!(changes(), [out]);
+
+        songs.toggle_favourite("Heroes", 11).unwrap();
+        assert_eq!(sync(&spotify, &songs, false), Ok(()));
+        assert_eq!(changes(), [add]);
     }
 
     #[test]
