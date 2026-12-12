@@ -74,12 +74,12 @@ A single overlay window in the bottom-right corner of whichever monitor has the 
 | **Hearing music** | Classifier says music. The ring holds still in fire colours (yellow at the top to red at the bottom). A dot in the middle follows the loudness of the music, in four sizes. |
 | **Identifying** | Fingerprint sent, waiting for a result. The five colours chase each other round the ring. |
 | **Matched** | The ring becomes a music note for 1.1 s. Then a small dark card opens from the edge of the screen, with **only the song title and artist**, plus a heart button. No album art, no album name, no "Now playing" label. It stays ~6 s (the timer pauses while hovered), then the ring comes back. A 3 px stripe in the five colours along the bottom edge gets shorter: the countdown. |
-| **Paused** | Capture stops completely and the ring becomes a pause sign. With the cursor on it, a play sign. |
+| **Paused** | Capture stops completely and the ring becomes a pause sign. With the cursor on it, a play sign. After 5 s in a pause the sign turns grey and half see-through, so it is less in the way. The cursor on it brings the full sign back. |
 
 Colours, in the overlay and in the app window: `#FFD800`, `#FFAF00`, `#FF8205`, `#FA500F`, `#E10500`, cream `#FFF6DF`, ink `#1E1A17`. Font: Segoe UI Variable (the system font on macOS). All motion respects `prefers-reduced-motion`.
 
 - **A click on the ring pauses or resumes** (2026-12-12; it replaces the click-through indicator).
-- **A button opens the app window.** It slides out next to the ring while the cursor is on the ring, and it stays for 4 s after a click on the ring. The rest of the overlay stays click-through.
+- **A button opens the app window.** It slides out next to the ring while the cursor is on the ring or on the button, and goes back as soon as the cursor leaves, also after a click. The rest of the overlay stays click-through.
 - **The dot** (`level.rs`): each 50 ms, the loudness of the newest 50 ms, placed between the quietest and the loudest level of the last seconds. So a quiet score and a loud video beat the same. The dot grows at once and shrinks one size each 50 ms. Rust sends `level-changed` only when the size changes.
 - **Before the first-run screen is done there is no overlay** (§3.7).
 

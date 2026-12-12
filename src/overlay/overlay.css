@@ -68,6 +68,15 @@ svg {
   width: 100%;
   height: 100%;
   image-rendering: pixelated;
+  transition:
+    opacity 0.2s,
+    filter 0.2s;
+}
+/* A long pause: the sign steps back until the cursor is on it. */
+.ring.dim canvas {
+  opacity: 0.5;
+  filter: grayscale(1) brightness(0.65);
+  transition-duration: 0.6s;
 }
 /* The button comes out from behind the ring, away from the edge of the screen. */
 .menu {
@@ -190,6 +199,7 @@ svg {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ring canvas,
   .menu,
   .card,
   .heart {

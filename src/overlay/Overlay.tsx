@@ -19,8 +19,8 @@ type View = "ring" | "note" | "card";
 
 /** How long the note shows before the card opens, in ms. */
 const NOTE = 1100;
-/** How long the button stays after a click on the ring, in ms. */
-const LINGER = 4000;
+/** How long Tune is paused before the pause sign turns grey and see-through, in ms. */
+const DIM = 5000;
 
 const LABELS: Record<State, string> = {
   listening: "Tune is listening. Pause",
@@ -43,9 +43,8 @@ export function Overlay() {
   const [view, setView] = useState<View>("ring");
   // The box under the cursor: the ring (0) or its button (1). While the card shows, the card (0).
   const [hover, setHover] = useState<number | null>(null);
-  // Each click on the ring counts, so a new one starts the time of the button again.
-  const [clicks, setClicks] = useState(0);
-  const [linger, setLinger] = useState(false);
+  // Tune is paused for longer than DIM.
+  const [idle, setIdle] = useState(false);
   // The cursor is still on the ring after a click. The play sign shows only after it came back.
   const [clicked, setClicked] = useState(false);
   const [pop, setPop] = useState(false);
@@ -61,7 +60,7 @@ export function Overlay() {
   // How long the card stays, in ms. The time doesn't run while hovered.
   const hold = useRef(6000);
 
-  const open = view !== "card" && (hover !== null || linger);
+  const open = view !== "card" && hover !== null;
 
   useEffect(() => {
     const drawn = (ring.current = new Ring(canvas.current!));
@@ -141,10 +140,13 @@ export function Overlay() {
   }, [view, track]);
 
   useEffect(() => {
-    if (!linger) return;
-    const timer = setTimeout(() => setLinger(false), LINGER);
-    return () => clearTimeout(timer);
-  }, [linger, clicks]);
+    if (state !== "paused") return;
+    const timer = setTimeout(() => setIdle(true), DIM);
+    return () => {
+      clearTimeout(timer);
+      setIdle(false);
+    };
+  }, [state]);
 
   // The countdown. A new track starts it again.
   useEffect(() => {
@@ -165,8 +167,6 @@ export function Overlay() {
 
   function toggle() {
     setClicked(true);
-    setLinger(true);
-    setClicks((n) => n + 1);
     void invoke("toggle_pause");
   }
 
@@ -180,7 +180,12 @@ export function Overlay() {
   return (
     <>
       <div className={`zone${view === "card" ? " away" : ""}${open ? " open" : ""}`}>
-        <button className="ring" ref={pause} aria-label={LABELS[state]} onClick={toggle}>
+        <button
+          className={`ring${idle && !open ? " dim" : ""}`}
+          ref={pause}
+          aria-label={LABELS[state]}
+          onClick={toggle}
+        >
           <canvas ref={canvas} />
         </button>
         <button
