@@ -97,7 +97,9 @@ export function Welcome({
               onChange={(e) => autostart.set(e.target.checked)}
             />
             <b>{AUTOSTART}</b>
-            <small role="status">{autostart.error || "With no window, only the ring"}</small>
+            <small role="status">
+              {autostart.error || "Tune automatically starts when you turn on your device"}
+            </small>
           </label>
         </>
       )}

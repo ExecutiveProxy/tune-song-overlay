@@ -163,7 +163,9 @@ Apps are matched by executable name (e.g. `chrome.exe`). Show a "Playing now" ma
 - **As built (M6): one Tune at a time** (`tauri-plugin-single-instance`). A second start shows the app window of the first Tune and then stops. macOS itself does not start a second one: it sends `RunEvent::Reopen` to the first, and Tune shows the window on that too (2026-12-12). A debug build and an installed Tune have the same identifier, so `npm run tauri dev` shows the window of an installed Tune that runs: quit that Tune first.
 - **Decision (2026-11-16): the user can change the three hotkeys.** `settings.json` keeps them as text (`key_identify`, `key_heart`, `key_pause`; the defaults are the keys above). In the Settings tab, a click on a hotkey and then a key press sets a new one. A hotkey needs Ctrl or Alt, and the key is a letter, a digit or an F key. Tune registers the new hotkey before it saves: if a different app owns that hotkey, the old one stays and the tab says why. The tab also marks a hotkey that did not register at the start. The two debug hotkeys stay fixed.
 
-**Spotify (2026-12-12).** Settings has a "Spotify" field: a client ID, **Connect**, and "How to get one" (the README). While the browser shows Spotify's login page, the button is **Cancel**. After the login it is **Disconnect**, and a second field chooses "Favourites" (the default) or "All songs". The text of the field says why something did not work. A song that Tune did not find on Spotify says "Not found on Spotify" in its row.
+**Order of the tab (2026-12-12, Adam asked for it):** Spotify, corner, autostart, CSV export, Quit. The hotkeys and the two sliders (card time and sensitivity) are in "Advanced settings" at the bottom, closed at first. Its heading says so if a different app uses a hotkey.
+
+**Spotify (2026-12-12).** Settings has a "Spotify" field: a client ID and **Connect**. Below it, "How to get a client ID" opens the steps in the tab (the same steps as in the README), with a button for Spotify's dashboard. It goes away after the login. While the browser shows Spotify's login page, the button is **Cancel**. After the login it is **Disconnect**, and "Songs to save" in the same section chooses "Favourites" (the default) or "All songs". The text of the field says why something did not work. A song that Tune did not find on Spotify says "Not found on Spotify" in its row.
 
 ### 3.7 First run (M6)
 
@@ -183,7 +185,7 @@ The mockup has no first-run screen. Adam picked the look on 2026-11-23: two step
 
 ## 4. Architecture
 
-All audio work happens in the Rust backend. The React frontend only displays results. It receives events from Rust (`state-changed`, `track-identified`, `level-changed`, `overlay-hover`, `songs-changed`, `spotify-changed`, `settings-changed`, `app-hidden`) and sends commands back (`toggle_favourite`, `set_boxes`, `toggle_pause`, `open_app`, `quit`, `list_songs`, `remove_song`, `export_csv`, `open_search`, `list_apps`, `get_settings`, `set_settings`, `dead_hotkeys`, `finish_welcome`, `get_autostart`, `set_autostart`, `spotify_status`, `connect_spotify`, `disconnect_spotify`, `spotify_help`). Identify is on a hotkey, not a command. The frontend uses `@tauri-apps/api` for both.
+All audio work happens in the Rust backend. The React frontend only displays results. It receives events from Rust (`state-changed`, `track-identified`, `level-changed`, `overlay-hover`, `songs-changed`, `spotify-changed`, `settings-changed`, `app-hidden`) and sends commands back (`toggle_favourite`, `set_boxes`, `toggle_pause`, `open_app`, `quit`, `list_songs`, `remove_song`, `export_csv`, `open_search`, `list_apps`, `get_settings`, `set_settings`, `dead_hotkeys`, `finish_welcome`, `get_autostart`, `set_autostart`, `spotify_status`, `connect_spotify`, `disconnect_spotify`, `open_spotify_dashboard`). Identify is on a hotkey, not a command. The frontend uses `@tauri-apps/api` for both.
 
 ```mermaid
 flowchart LR

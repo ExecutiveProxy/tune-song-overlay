@@ -112,19 +112,7 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
 
   return (
     <div className="settings">
-      <label className="field">
-        <span>
-          Card time<small>How long a song card stays</small>
-        </span>
-        <Range
-          min={2}
-          max={15}
-          step={1}
-          value={settings.card_secs}
-          set={(card_secs) => save({ card_secs })}
-        />
-        <output>{settings.card_secs} s</output>
-      </label>
+      <Spotify settings={settings} save={save} />
       <label className="field">
         <span>
           Corner<small>Where the ring and the card sit</small>
@@ -142,59 +130,9 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
       </label>
       <label className="field">
         <span>
-          Sensitivity<small>Higher finds quiet music, but can take other sound for music</small>
-        </span>
-        <Range
-          min={0.2}
-          max={0.8}
-          step={0.05}
-          value={settings.sensitivity}
-          set={(sensitivity) => save({ sensitivity })}
-        />
-        <output>{Math.round(settings.sensitivity * 100)}%</output>
-      </label>
-      <div className="field">
-        <span>
-          Hotkeys
-          <small role="status">
-            {refused || "Click a hotkey, then press the new keys (with Ctrl or Alt)"}
-          </small>
-        </span>
-        <ul className="hotkeys">
-          {HOTKEYS.map(([field, text]) => (
-            <li key={field}>
-              <button
-                className="btn hotkey"
-                aria-label={`${text}: ${settings[field]}. Change`}
-                onClick={() => {
-                  setRecording(field);
-                  setHeld([]);
-                }}
-                onKeyDown={(e) => recording === field && record(field, e)}
-                onKeyUp={(e) => recording === field && setHeld(modifiers(e))}
-                onBlur={() => setRecording(null)}
-              >
-                {recording !== field ? (
-                  <Keys parts={settings[field].split("+")} />
-                ) : held.length ? (
-                  <Keys parts={[...held, "…"]} />
-                ) : (
-                  "Press keys…"
-                )}
-              </button>{" "}
-              {text}
-              {dead.includes(settings[field]) && (
-                <small className="dead">A different app uses this hotkey</small>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
-      <label className="field">
-        <span>
           {AUTOSTART}
           <small role="status">
-            {autostart.error || "Tune starts with no window, only the ring"}
+            {autostart.error || "Tune automatically starts when you turn on your device"}
           </small>
         </span>
         <input
@@ -203,7 +141,6 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
           onChange={(e) => autostart.set(e.target.checked)}
         />
       </label>
-      <Spotify settings={settings} save={save} />
       <div className="field">
         <span>
           History<small>{exported || "All songs, as a file for a spreadsheet"}</small>
@@ -228,6 +165,75 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
           Quit Tune
         </button>
       </div>
+      <details className="advanced">
+        <summary>
+          Advanced settings
+          {dead.length > 0 && <small className="dead">A different app uses a hotkey</small>}
+        </summary>
+        <div className="field">
+          <span>
+            Hotkeys
+            <small role="status">
+              {refused || "Click a hotkey, then press the new keys (with Ctrl or Alt)"}
+            </small>
+          </span>
+          <ul className="hotkeys">
+            {HOTKEYS.map(([field, text]) => (
+              <li key={field}>
+                <button
+                  className="btn hotkey"
+                  aria-label={`${text}: ${settings[field]}. Change`}
+                  onClick={() => {
+                    setRecording(field);
+                    setHeld([]);
+                  }}
+                  onKeyDown={(e) => recording === field && record(field, e)}
+                  onKeyUp={(e) => recording === field && setHeld(modifiers(e))}
+                  onBlur={() => setRecording(null)}
+                >
+                  {recording !== field ? (
+                    <Keys parts={settings[field].split("+")} />
+                  ) : held.length ? (
+                    <Keys parts={[...held, "…"]} />
+                  ) : (
+                    "Press keys…"
+                  )}
+                </button>{" "}
+                {text}
+                {dead.includes(settings[field]) && (
+                  <small className="dead">A different app uses this hotkey</small>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <label className="field">
+          <span>
+            Card time<small>How long a song card stays</small>
+          </span>
+          <Range
+            min={2}
+            max={15}
+            step={1}
+            value={settings.card_secs}
+            set={(card_secs) => save({ card_secs })}
+          />
+          <output>{settings.card_secs} s</output>
+        </label>
+        <label className="field">
+          <span>
+            Sensitivity<small>Higher finds quiet music, but can take other sound for music</small>
+          </span>
+          <Range
+            min={0.2}
+            max={0.8}
+            step={0.05}
+            value={settings.sensitivity}
+            set={(sensitivity) => save({ sensitivity })}
+          />
+          <output>{Math.round(settings.sensitivity * 100)}%</output>
+        </label>
+      </details>
     </div>
   );
 }

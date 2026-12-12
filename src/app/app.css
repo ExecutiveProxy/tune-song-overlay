@@ -640,6 +640,11 @@ kbd {
 .field:first-child {
   border-top: 0;
 }
+/* A second row of the section above it. */
+.field.joined {
+  border-top: 0;
+  padding-top: 0;
+}
 .field > span:first-child {
   flex: 1 1 220px;
   font-weight: 600;
@@ -698,7 +703,8 @@ input[type="range"]::-webkit-slider-thumb {
   margin-right: 6px;
   font-size: 13px;
 }
-.hotkeys .dead {
+.settings .dead {
+  font-weight: 400;
   color: var(--warn);
 }
 
@@ -718,6 +724,64 @@ input[type="range"]::-webkit-slider-thumb {
 .spotify input::placeholder {
   color: var(--muted);
   opacity: 1;
+}
+
+/* The sections that open: the Spotify steps and the advanced settings. */
+.settings summary {
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.settings summary:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+}
+/* The arrow of a select, in the same three rows of pixels. */
+.settings summary::before {
+  content: "";
+  width: 10px;
+  height: 6px;
+  --px: linear-gradient(var(--ink) 0 0) no-repeat;
+  background:
+    var(--px) 0 0 / 10px 2px,
+    var(--px) 2px 2px / 6px 2px,
+    var(--px) 4px 4px / 2px 2px;
+}
+.settings details[open] > summary::before {
+  transform: scaleY(-1);
+}
+.advanced {
+  border-top: 1px solid var(--rule);
+}
+.advanced summary {
+  padding: 14px 0;
+  font-weight: 600;
+}
+.help {
+  padding-bottom: 14px;
+  font-size: 14px;
+}
+.help p {
+  margin: 10px 0;
+}
+.help ol {
+  margin: 0;
+  padding-left: 1.6em;
+  display: grid;
+  gap: 8px;
+}
+.help .btn {
+  display: block;
+  margin-top: 6px;
+}
+/* One click selects the whole address. */
+.help code {
+  background: var(--sand);
+  padding: 2px 6px;
+  user-select: all;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- First run (M6) ---------- */

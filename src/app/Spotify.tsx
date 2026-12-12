@@ -75,16 +75,44 @@ export function Spotify({ settings, save }: { settings: Settings; save: Save }) 
             <button className="btn" disabled={!id.trim()}>
               Connect
             </button>
-            <button className="btn" type="button" onClick={() => void invoke("spotify_help")}>
-              How to get one
-            </button>
           </form>
         )}
       </div>
+      {!connected && (
+        <details className="help">
+          <summary>How to get a client ID</summary>
+          <p>To make your own, you need Spotify Premium:</p>
+          <ol>
+            <li>
+              Log in to the Spotify dashboard and click <b>Create app</b>. Any name and description
+              will do.
+              <button className="btn" onClick={() => void invoke("open_spotify_dashboard")}>
+                Open the dashboard
+              </button>
+            </li>
+            <li>
+              As the <b>Redirect URI</b>, put <code>http://127.0.0.1:8697/callback</code>
+            </li>
+            <li>
+              Tick <b>Web API</b>, then save.
+            </li>
+            <li>
+              Copy the <b>Client ID</b> from the app’s settings. You do not need the client secret.
+            </li>
+            <li>
+              Paste it above, click <b>Connect</b>, and log in on the page in your browser.
+            </li>
+          </ol>
+          <p>
+            No Premium? A friend can give you their client ID. They must first add your name and the
+            email of your Spotify account under <b>User Management</b> in their app.
+          </p>
+        </details>
+      )}
       {connected && (
-        <label className="field">
+        <label className="field joined">
           <span>
-            Songs for Spotify
+            Songs to save
             <small>
               {settings.spotify_all
                 ? "Each song that Tune finds goes in and stays in"
