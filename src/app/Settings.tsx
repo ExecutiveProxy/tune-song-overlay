@@ -128,43 +128,6 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
           ))}
         </select>
       </label>
-      <div className="field">
-        <span>
-          Hotkeys
-          <small role="status">
-            {refused || "Click a hotkey, then press the new keys (with Ctrl or Alt)"}
-          </small>
-        </span>
-        <ul className="hotkeys">
-          {HOTKEYS.map(([field, text]) => (
-            <li key={field}>
-              <button
-                className="btn hotkey"
-                aria-label={`${text}: ${settings[field]}. Change`}
-                onClick={() => {
-                  setRecording(field);
-                  setHeld([]);
-                }}
-                onKeyDown={(e) => recording === field && record(field, e)}
-                onKeyUp={(e) => recording === field && setHeld(modifiers(e))}
-                onBlur={() => setRecording(null)}
-              >
-                {recording !== field ? (
-                  <Keys parts={settings[field].split("+")} />
-                ) : held.length ? (
-                  <Keys parts={[...held, "…"]} />
-                ) : (
-                  "Press keys…"
-                )}
-              </button>{" "}
-              {text}
-              {dead.includes(settings[field]) && (
-                <small className="dead">A different app uses this hotkey</small>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
       <label className="field">
         <span>
           {AUTOSTART}
@@ -203,7 +166,47 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
         </button>
       </div>
       <details className="advanced">
-        <summary>Advanced settings</summary>
+        <summary>
+          Advanced settings
+          {dead.length > 0 && <small className="dead">A different app uses a hotkey</small>}
+        </summary>
+        <div className="field">
+          <span>
+            Hotkeys
+            <small role="status">
+              {refused || "Click a hotkey, then press the new keys (with Ctrl or Alt)"}
+            </small>
+          </span>
+          <ul className="hotkeys">
+            {HOTKEYS.map(([field, text]) => (
+              <li key={field}>
+                <button
+                  className="btn hotkey"
+                  aria-label={`${text}: ${settings[field]}. Change`}
+                  onClick={() => {
+                    setRecording(field);
+                    setHeld([]);
+                  }}
+                  onKeyDown={(e) => recording === field && record(field, e)}
+                  onKeyUp={(e) => recording === field && setHeld(modifiers(e))}
+                  onBlur={() => setRecording(null)}
+                >
+                  {recording !== field ? (
+                    <Keys parts={settings[field].split("+")} />
+                  ) : held.length ? (
+                    <Keys parts={[...held, "…"]} />
+                  ) : (
+                    "Press keys…"
+                  )}
+                </button>{" "}
+                {text}
+                {dead.includes(settings[field]) && (
+                  <small className="dead">A different app uses this hotkey</small>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
         <label className="field">
           <span>
             Card time<small>How long a song card stays</small>

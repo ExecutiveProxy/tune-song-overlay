@@ -110,9 +110,9 @@ export function Spotify({ settings, save }: { settings: Settings; save: Save }) 
         </details>
       )}
       {connected && (
-        <label className="field">
+        <label className="field joined">
           <span>
-            Songs for Spotify
+            Songs to save
             <small>
               {settings.spotify_all
                 ? "Each song that Tune finds goes in and stays in"

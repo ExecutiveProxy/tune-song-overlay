@@ -640,6 +640,11 @@ kbd {
 .field:first-child {
   border-top: 0;
 }
+/* A second row of the section above it. */
+.field.joined {
+  border-top: 0;
+  padding-top: 0;
+}
 .field > span:first-child {
   flex: 1 1 220px;
   font-weight: 600;
@@ -698,7 +703,8 @@ input[type="range"]::-webkit-slider-thumb {
   margin-right: 6px;
   font-size: 13px;
 }
-.hotkeys .dead {
+.settings .dead {
+  font-weight: 400;
   color: var(--warn);
 }
 
