@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { type ClipboardEvent, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Save, Settings } from "./App";
+import { Eye } from "./icons";
 
 type Status = { connected: boolean; error: string };
 
@@ -9,6 +10,8 @@ type Status = { connected: boolean; error: string };
 export function Spotify({ settings, save }: { settings: Settings; save: Save }) {
   const [status, setStatus] = useState<Status>({ connected: false, error: "" });
   const [id, setId] = useState(settings.spotify_client_id);
+  // The client ID shows as dots until the user clicks the eye.
+  const [shown, setShown] = useState(false);
   // The browser shows Spotify's login page, and Rust waits for the answer.
   const [waiting, setWaiting] = useState(false);
   // Why the last click did not work.
@@ -25,7 +28,9 @@ export function Spotify({ settings, save }: { settings: Settings; save: Save }) 
     setFailed("");
     setWaiting(true);
     try {
-      await save({ spotify_client_id: id.trim() });
+      const clean = id.trim();
+      setId(clean);
+      await save({ spotify_client_id: clean });
       await invoke("connect_spotify");
     } catch (error) {
       setFailed(`${error}`);
@@ -39,44 +44,74 @@ export function Spotify({ settings, save }: { settings: Settings; save: Save }) 
   };
 
   const { connected } = status;
+  // The login belongs to this client ID, so the user can copy it but not change it.
+  const locked = connected || waiting;
+  // For a copy or a cut of the dots, the browser puts dots on the clipboard. This puts the real
+  // text there.
+  const copy = (e: ClipboardEvent<HTMLInputElement>) => {
+    const from = e.currentTarget.selectionStart ?? 0;
+    const to = e.currentTarget.selectionEnd ?? 0;
+    if (from === to) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", id.slice(from, to));
+    if (e.type === "cut" && !locked) setId(id.slice(0, from) + id.slice(to));
+  };
   const text = waiting
     ? "Log in on the page in your browser"
     : failed ||
       status.error ||
       (connected
-        ? "Connected. Songs go to your private playlist “Tune”"
-        : "Puts your songs in a private playlist. Needs a free client ID");
+        ? "Songs go to your playlist “Tune”"
+        : "Puts your songs in a playlist. Needs a free client ID");
   return (
     <>
       <div className="field">
         <span>
           Spotify<small role="status">{text}</small>
         </span>
-        {connected || waiting ? (
-          <button className="btn" onClick={disconnect}>
-            {waiting ? "Cancel" : "Disconnect"}
-          </button>
-        ) : (
-          <form
-            className="spotify"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void connect();
-            }}
-          >
+        <form
+          className="spotify"
+          onSubmit={(e) => {
+            e.preventDefault();
+            // Enter in the field also submits when there is no Connect button.
+            if (!locked) void connect();
+          }}
+        >
+          <span className="secret">
+            {/* Not type="password": the browser does not let the user copy from that. */}
             <input
+              className={id && !shown ? "dots" : undefined}
               aria-label="Spotify client ID"
               placeholder="Client ID"
               autoComplete="off"
               spellCheck={false}
+              readOnly={locked}
               value={id}
               onChange={(e) => setId(e.target.value)}
+              onCopy={copy}
+              onCut={copy}
             />
-            <button className="btn" disabled={!id.trim()}>
+            {id && (
+              <button
+                type="button"
+                aria-label={shown ? "Hide client ID" : "Show client ID"}
+                title={shown ? "Hide" : "Show"}
+                onClick={() => setShown(!shown)}
+              >
+                <Eye open={!shown} />
+              </button>
+            )}
+          </span>
+          {locked ? (
+            <button key="stop" type="button" className="btn" onClick={disconnect}>
+              {waiting ? "Cancel" : "Disconnect"}
+            </button>
+          ) : (
+            <button key="connect" className="btn" disabled={!id.trim()}>
               Connect
             </button>
-          </form>
-        )}
+          )}
+        </form>
       </div>
       {!connected && (
         <details className="help">

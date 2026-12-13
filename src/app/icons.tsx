@@ -48,6 +48,28 @@ const SEARCH = drawing(
 );
 export const Search = () => <Icon cells={SEARCH} box="0 0 9 9" />;
 
+const EYE = drawing(
+  "...#####...",
+  ".##.....##.",
+  "#...###...#",
+  "#...###...#",
+  "#...###...#",
+  ".##.....##.",
+  "...#####...",
+);
+const EYE_OFF = drawing(
+  ".#.#####...",
+  "..#.....##.",
+  "#..#.##...#",
+  "#...#.#...#",
+  "#...##.#..#",
+  ".##.....#..",
+  "...#####.#.",
+);
+export const Eye = ({ open }: { open: boolean }) => (
+  <Icon cells={open ? EYE : EYE_OFF} box="0 0 11 7" />
+);
+
 const SPEAKER = drawing(
   "....#......",
   "...##...#..",

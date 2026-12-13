@@ -66,7 +66,7 @@ You can change the hotkeys on the Settings tab, under **Advanced settings**.
 
 ## Spotify
 
-Tune can add your favourites, or all songs, to a private playlist "Tune" in your Spotify account. This is optional and off by default. It needs a client ID: a free ID that tells Spotify which app asks.
+Tune can add your favourites, or all songs, to a playlist "Tune" in your Spotify account. This is optional and off by default. It needs a client ID: a free ID that tells Spotify which app asks.
 
 **If somebody gives you a client ID,** ask them to add your name and the email of your Spotify account under **User Management** (step 4). Then go to step 5.
 
