@@ -1,6 +1,6 @@
 [package]
 name = "tune"
-version = "0.3.0"
+version = "0.3.1"
 description = "Identifies songs playing in the apps you choose"
 authors = ["Adam Tweedie"]
 license = "GPL-3.0-only"
