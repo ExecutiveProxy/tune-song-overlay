@@ -124,8 +124,6 @@ On a Mac, `npm run tauri build` makes `Tune.app` and the `.dmg` in `src-tauri/ta
 
 To make a release, set the new version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then push a tag for it (`v0.2.0` for version 0.2.0). The `Release` workflow builds the Windows installer and the macOS `.dmg` on GitHub and attaches them to the release for that tag. To build a tag again, run the workflow by hand with the tag.
 
-[`docs/DESIGN.md`](docs/DESIGN.md) is the spec, and [`CLAUDE.md`](CLAUDE.md) has the rules for changes.
-
 ## Licence and credits
 
 Tune is GPL-3.0 (see [`LICENSE`](LICENSE)).

@@ -2,4 +2,13 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
-.claude/worktrees/
+
+# Claude and agent files, and the design docs: local only
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.mcp.json
+docs/*
+# The README shows these
+!docs/screenshots/
