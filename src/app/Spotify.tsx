@@ -61,8 +61,8 @@ export function Spotify({ settings, save }: { settings: Settings; save: Save }) 
     : failed ||
       status.error ||
       (connected
-        ? "Connected. Songs go to your private playlist “Tune”"
-        : "Puts your songs in a private playlist. Needs a free client ID");
+        ? "Songs go to your playlist “Tune”"
+        : "Puts your songs in a playlist. Needs a free client ID");
   return (
     <>
       <div className="field">
