@@ -68,9 +68,36 @@ struct Capture {
     history: Arc<History>,
 }
 
-/// `%APPDATA%\Tune` (`~/Library/Application Support/Tune` on macOS): the song database, the
-/// settings file and the cover art.
-struct DataDir(PathBuf);
+/// The song database, settings and cover art. A portable copy keeps WebView2 here too.
+struct DataDir {
+    path: PathBuf,
+    portable: bool,
+}
+
+impl DataDir {
+    fn resolve(app: &App) -> anyhow::Result<Self> {
+        #[cfg(windows)]
+        if let Some(path) = portable_dir(&std::env::current_exe()?)? {
+            return Ok(Self {
+                path,
+                portable: true,
+            });
+        }
+        Ok(Self {
+            path: app.path().data_dir()?.join("Tune"),
+            portable: false,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn portable_dir(exe: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
+    match std::fs::metadata(exe.with_file_name("portable")) {
+        Ok(marker) => Ok(marker.is_file().then(|| exe.with_file_name("data"))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 
 fn main() {
     if let Some(msg) = audio::unsupported() {
@@ -82,7 +109,6 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_app(app)
         }))
-        .plugin(tauri_plugin_autostart::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::toggle_favourite,
             commands::set_boxes,
@@ -143,9 +169,14 @@ fn main() {
 /// error, and a window made there can't report a WebView2 failure (see `overlay::create`).
 fn start(app: &App) -> anyhow::Result<()> {
     // Song details only, never audio (hard constraint 4).
-    let dir = app.path().data_dir()?.join("Tune");
+    let data = DataDir::resolve(app)?;
+    let dir = &data.path;
+    if !data.portable {
+        app.handle()
+            .plugin(tauri_plugin_autostart::Builder::new().build())?;
+    }
     let art = dir.join("art");
-    std::fs::create_dir_all(&art)?;
+    std::fs::create_dir_all(&art).with_context(|| format!("couldn't create {}", art.display()))?;
     let songs = Songs::open(&dir.join("tune.db"))?;
     let missing_art = songs.missing_art()?;
     app.manage(songs);
@@ -155,7 +186,7 @@ fn start(app: &App) -> anyhow::Result<()> {
     app.manage(Mutex::new(settings));
     // The app window can show the cover files in `art` and no other file.
     app.asset_protocol_scope().allow_directory(&art, false)?;
-    app.manage(DataDir(dir));
+    app.manage(data);
     let history = Arc::new(History::new());
     app.manage(Capture {
         source: Mutex::new(PlatformSource::new(history.clone())),
@@ -207,10 +238,21 @@ fn start(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Both windows share the same WebView2 profile, including on an overlay retry.
+fn webview<'a>(app: &'a App, label: &str, page: &str) -> WebviewWindowBuilder<'a, tauri::Wry, App> {
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()));
+    let data = app.state::<DataDir>();
+    if data.portable {
+        window.data_directory(data.path.join("webview"))
+    } else {
+        window
+    }
+}
+
 /// The app window. It starts out of the way, and a close puts it away again. The ring's
 /// button, the Dock icon (macOS) and the taskbar button (Windows) open it.
 fn app_window(app: &App) -> tauri::Result<()> {
-    let window = WebviewWindowBuilder::new(app, APP_WINDOW, WebviewUrl::App("app.html".into()));
+    let window = webview(app, APP_WINDOW, "app.html");
     // The title bar lets the window's colour through, and the page covers the rest of it. On
     // Windows `start_away` gives the title bar its colour.
     #[cfg(target_os = "macos")]
@@ -259,7 +301,7 @@ fn apply_settings(app: &AppHandle, new: Settings) -> anyhow::Result<Settings> {
     let old = {
         let state = app.state::<Mutex<Settings>>();
         let mut current = state.lock().unwrap_or_else(|e| e.into_inner());
-        new.save(&app.state::<DataDir>().0.join("settings.json"))?;
+        new.save(&app.state::<DataDir>().path.join("settings.json"))?;
         std::mem::replace(&mut *current, new.clone())
     };
     overlay::set_corner(new.corner);
@@ -287,7 +329,7 @@ fn finish_welcome(app: &AppHandle) -> anyhow::Result<Settings> {
             welcomed: true,
             ..current.clone()
         };
-        new.save(&app.state::<DataDir>().0.join("settings.json"))?;
+        new.save(&app.state::<DataDir>().path.join("settings.json"))?;
         *current = new.clone();
         new
     };
@@ -608,13 +650,7 @@ async fn cache_art(app: &AppHandle, key: &str, url: &str) {
 }
 
 async fn download_art(app: &AppHandle, key: &str, url: &str) -> anyhow::Result<()> {
-    // The key comes from the network too: only letters and digits go into the file name.
-    let name: String = key
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let dir = app.state::<DataDir>().0.join("art");
-    let path = dir.join(format!("{name}.jpg"));
+    let path = app.state::<Songs>().art_path(key);
     if !path.exists() {
         anyhow::ensure!(url.starts_with("https://"), "the URL is not https");
         let http = app.state::<reqwest::Client>().inner().clone();
@@ -718,4 +754,21 @@ fn dump_wav(app: &AppHandle) {
         Err(e) => eprintln!("dump: failed: {e}"),
     }
     log_apps(app);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn only_a_portable_file_beside_the_exe_selects_local_data() {
+    let dir = std::env::temp_dir().join(format!("tune-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let exe = dir.join("Tune.exe");
+    let marker = dir.join("portable");
+    assert_eq!(portable_dir(&exe).unwrap(), None);
+    std::fs::create_dir(&marker).unwrap();
+    assert_eq!(portable_dir(&exe).unwrap(), None);
+    std::fs::remove_dir(&marker).unwrap();
+    std::fs::write(&marker, []).unwrap();
+    assert_eq!(portable_dir(&exe).unwrap(), Some(dir.join("data")));
+    std::fs::remove_file(marker).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

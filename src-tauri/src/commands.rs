@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::AutoLaunchManager;
 
 use crate::audio::{AppInfo, AudioSource, CALL_APPS, DEFAULT_APPS};
 use crate::history::{List, Songs};
@@ -168,20 +169,19 @@ pub fn finish_welcome(app: AppHandle) -> Result<Settings, String> {
 }
 
 /// "Start with Windows" ("Start at login" on macOS) is on. The registry Run key (the login
-/// item on macOS) is the only record of it.
+/// item on macOS) is the only record of it. Portable copies have no autostart switch.
 #[tauri::command]
-pub fn get_autostart(app: AppHandle) -> bool {
-    use tauri_plugin_autostart::ManagerExt;
-
-    app.autolaunch().is_enabled().unwrap_or(false)
+pub fn get_autostart(app: AppHandle) -> Option<bool> {
+    let autostart = app.try_state::<AutoLaunchManager>()?;
+    Some(autostart.is_enabled().unwrap_or(false))
 }
 
 /// Turns "Start with Windows" ("Start at login") on or off. Returns the state after the change.
 #[tauri::command]
 pub fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
-    use tauri_plugin_autostart::ManagerExt;
-
-    let autostart = app.autolaunch();
+    let autostart = app
+        .try_state::<AutoLaunchManager>()
+        .ok_or("Portable Tune cannot start at login")?;
     let done = if on {
         autostart.enable()
     } else {

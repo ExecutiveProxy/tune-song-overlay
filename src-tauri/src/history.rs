@@ -1,6 +1,6 @@
 //! Song history in SQLite (DESIGN.md §5.6). Song details only, never audio.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -51,14 +51,17 @@ const MIGRATIONS: [&str; 5] = [
 ",
 ];
 
-pub struct Songs(Mutex<Connection>);
+pub struct Songs {
+    conn: Mutex<Connection>,
+    art: PathBuf,
+}
 
 impl Songs {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
-        Self::new(Connection::open(path)?)
+        Self::new(Connection::open(path)?, path.with_file_name("art"))
     }
 
-    fn new(mut conn: Connection) -> rusqlite::Result<Self> {
+    fn new(mut conn: Connection, art: PathBuf) -> rusqlite::Result<Self> {
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             let tx = conn.transaction()?;
@@ -66,11 +69,24 @@ impl Songs {
             tx.pragma_update(None, "user_version", i as i64 + 1)?;
             tx.commit()?;
         }
-        Ok(Self(Mutex::new(conn)))
+        Ok(Self {
+            conn: Mutex::new(conn),
+            art,
+        })
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A copied database can point back to the original folder. Use art_path only to
+    /// tell whether the cover was cached, and always rebuild its name from the track key.
+    pub fn art_path(&self, key: &str) -> PathBuf {
+        let name: String = key
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        self.art.join(format!("{name}.jpg"))
     }
 
     /// Records a sighting and says whether the song is a favourite. A new song gets a row.
@@ -149,7 +165,7 @@ impl Songs {
         let conn = self.conn();
         let songs = conn
             .prepare(&format!(
-                "SELECT track_key, title, artist, album, art_path, last_source_app,
+                "SELECT track_key, title, artist, album, art_path IS NOT NULL, last_source_app,
                         first_found_at, last_found_at, times_found, favourited_at IS NOT NULL,
                         preview_url, spotify_playlist IS NOT NULL AND spotify_uri IS NULL
                  FROM songs
@@ -158,12 +174,14 @@ impl Songs {
                  ORDER BY {order}"
             ))?
             .query_map([query], |r| {
+                let key: String = r.get(0)?;
+                let art = r.get::<_, bool>(4)?.then(|| self.art_path(&key));
                 Ok(Song {
-                    key: r.get(0)?,
+                    key,
                     title: r.get(1)?,
                     artist: r.get(2)?,
                     album: r.get(3)?,
-                    art: r.get(4)?,
+                    art,
                     source_app: r.get(5)?,
                     first_found_at: r.get(6)?,
                     last_found_at: r.get(7)?,
@@ -188,7 +206,7 @@ impl Songs {
 
     /// Removes a song and returns the path of its cached cover, if it has one. `spotify_gone`
     /// keeps its Spotify track until the track is out of the playlist too.
-    pub fn remove(&self, key: &str) -> rusqlite::Result<Option<String>> {
+    pub fn remove(&self, key: &str) -> rusqlite::Result<Option<PathBuf>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
@@ -197,13 +215,13 @@ impl Songs {
              WHERE track_key = ?1 AND spotify_playlist IS NOT NULL AND spotify_uri IS NOT NULL",
             [key],
         )?;
-        let cover = tx.query_row(
-            "DELETE FROM songs WHERE track_key = ?1 RETURNING art_path",
+        let cached: bool = tx.query_row(
+            "DELETE FROM songs WHERE track_key = ?1 RETURNING art_path IS NOT NULL",
             [key],
             |row| row.get(0),
         )?;
         tx.commit()?;
-        Ok(cover)
+        Ok(cached.then(|| self.art_path(key)))
     }
 
     pub fn set_art(&self, key: &str, path: &str) -> rusqlite::Result<()> {
@@ -367,7 +385,7 @@ pub struct Song {
     pub artist: String,
     pub album: Option<String>,
     /// The path of the cached cover.
-    pub art: Option<String>,
+    pub art: Option<PathBuf>,
     pub source_app: Option<String>,
     pub first_found_at: i64,
     pub last_found_at: i64,
@@ -409,7 +427,7 @@ mod tests {
     const MIN: i64 = 60 * 1000;
 
     fn songs() -> Songs {
-        Songs::new(Connection::open_in_memory().unwrap()).unwrap()
+        Songs::new(Connection::open_in_memory().unwrap(), "art".into()).unwrap()
     }
 
     fn track() -> Track {
@@ -535,10 +553,28 @@ mod tests {
     fn remove_deletes_one_song_and_gives_its_cover_path() {
         let songs = three_songs();
         songs.set_art("1", r"C:\art\1.jpg").unwrap();
-        assert_eq!(songs.remove("1").unwrap(), Some(r"C:\art\1.jpg".into()));
+        assert_eq!(
+            songs.remove("1").unwrap(),
+            Some(Path::new("art").join("1.jpg"))
+        );
         assert_eq!(songs.remove("2").unwrap(), None);
         assert!(songs.remove("2").is_err());
         assert_eq!(songs.list("", "last").unwrap().total, 1);
+    }
+
+    #[test]
+    fn a_copied_library_shows_and_removes_only_its_own_cover() {
+        let songs = Songs::new(Connection::open_in_memory().unwrap(), "copy/art".into()).unwrap();
+        let mut song = track();
+        song.key = "../a:b".into();
+        songs.found(&song, None, 0).unwrap();
+        songs
+            .set_art(&song.key, r"C:\original\art\___a_b.jpg")
+            .unwrap();
+        let cover = Path::new("copy/art").join("___a_b.jpg");
+        let list = songs.list("", "last").unwrap();
+        assert_eq!(list.songs[0].art.as_ref(), Some(&cover));
+        assert_eq!(songs.remove(&song.key).unwrap(), Some(cover));
     }
 
     #[test]
@@ -552,7 +588,7 @@ mod tests {
         assert!(songs.missing_art().unwrap().is_empty());
         assert_eq!(
             songs.list("", "last").unwrap().songs[0].art.as_deref(),
-            Some("art.jpg")
+            Some(Path::new("art/40333609.jpg"))
         );
     }
 
@@ -606,7 +642,7 @@ mod tests {
         )
         .unwrap();
 
-        let songs = Songs::new(conn).unwrap();
+        let songs = Songs::new(conn, "art".into()).unwrap();
         assert_eq!(clip(&songs), None);
         // The old row gets its clip when Tune finds the song again.
         songs
