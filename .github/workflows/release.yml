@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the Windows installer and the macOS disk image, and attaches them to a GitHub release.
+# Builds the Windows installer, portable ZIP and macOS disk image, and attaches them to a GitHub release.
 #
 # - Push a tag like v0.2.0: makes the release for that tag if there is none, then builds it.
 # - Run by hand with an existing tag: builds that tag and adds the files to its release.
@@ -97,3 +97,17 @@ jobs:
           releaseAssetNamePattern: '[name]_[version]_[arch]_${{ matrix.label }}[setup][ext]'
           # Tune has no updater, so there is no latest.json to publish.
           uploadUpdaterJson: false
+
+      - name: Make and upload the portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $stage = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/tune-portable"
+          Copy-Item src-tauri/target/release/tune.exe "$stage/Tune.exe"
+          New-Item -ItemType File -Path "$stage/portable"
+          Copy-Item LICENSE, src-tauri/models/yamnet-LICENSE.txt $stage
+          $zip = "$env:RUNNER_TEMP/Tune_$($env:TAG.Substring(1))_x64_Windows-portable.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip
+          gh release upload "$env:TAG" "$zip" --clobber

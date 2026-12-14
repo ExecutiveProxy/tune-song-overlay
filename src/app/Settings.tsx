@@ -37,10 +37,14 @@ function modifiers(e: React.KeyboardEvent): string[] {
  * registry, or a login item on macOS), not in settings.json, so it has its own
  * commands. The box shows Rust's answer, so on an error it keeps the old state. */
 export function useAutostart() {
-  const [on, setOn] = useState(false);
+  // Hide the switch until Rust answers, and always for portable copies.
+  const [on, setOn] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    void invoke<boolean>("get_autostart").then(setOn, (e) => setError(`${e}`));
+    void invoke<boolean | null>("get_autostart").then(setOn, (e) => {
+      setOn(false);
+      setError(`${e}`);
+    });
   }, []);
   const set = (want: boolean) => {
     setError("");
@@ -128,19 +132,21 @@ export function SettingsTab({ settings, save }: { settings: Settings; save: Save
           ))}
         </select>
       </label>
-      <label className="field">
-        <span>
-          {AUTOSTART}
-          <small role="status">
-            {autostart.error || "Tune automatically starts when you turn on your device"}
-          </small>
-        </span>
-        <input
-          type="checkbox"
-          checked={autostart.on}
-          onChange={(e) => autostart.set(e.target.checked)}
-        />
-      </label>
+      {autostart.on !== null && (
+        <label className="field">
+          <span>
+            {AUTOSTART}
+            <small role="status">
+              {autostart.error || "Tune automatically starts when you turn on your device"}
+            </small>
+          </span>
+          <input
+            type="checkbox"
+            checked={autostart.on}
+            onChange={(e) => autostart.set(e.target.checked)}
+          />
+        </label>
+      )}
       <div className="field">
         <span>
           History<small>{exported || "All songs, as a file for a spreadsheet"}</small>

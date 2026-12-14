@@ -90,17 +90,19 @@ export function Welcome({
             </p>
           </div>
           <Apps settings={settings} save={save} bare />
-          <label className="autostart">
-            <input
-              type="checkbox"
-              checked={autostart.on}
-              onChange={(e) => autostart.set(e.target.checked)}
-            />
-            <b>{AUTOSTART}</b>
-            <small role="status">
-              {autostart.error || "Tune automatically starts when you turn on your device"}
-            </small>
-          </label>
+          {autostart.on !== null && (
+            <label className="autostart">
+              <input
+                type="checkbox"
+                checked={autostart.on}
+                onChange={(e) => autostart.set(e.target.checked)}
+              />
+              <b>{AUTOSTART}</b>
+              <small role="status">
+                {autostart.error || "Tune automatically starts when you turn on your device"}
+              </small>
+            </label>
+          )}
         </>
       )}
       <footer>

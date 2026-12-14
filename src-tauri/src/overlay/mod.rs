@@ -17,7 +17,7 @@ use self::windows as platform;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use tauri::{App, AppHandle, Emitter, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, AppHandle, Emitter, WebviewWindow};
 
 use crate::settings::Corner;
 
@@ -47,7 +47,7 @@ pub fn create(app: &App) -> anyhow::Result<()> {
 }
 
 fn build(app: &App) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("overlay.html".into()))
+    crate::webview(app, LABEL, "overlay.html")
         .title("Tune")
         .inner_size(SIZE.0.into(), SIZE.1.into())
         .decorations(false)

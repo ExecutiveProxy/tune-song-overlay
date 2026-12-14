@@ -16,6 +16,16 @@ Tune needs Windows 10 version 2004 or later, or Windows 11. The installer is for
 
 ![The first start](docs/screenshots/first-run.png)
 
+### Run without installing
+
+You need the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Only one copy of Tune can run at a time. If Tune is running, click **Quit Tune** on the Settings tab first.
+
+Download `Tune_…_Windows-portable.zip` from the [Releases page](https://github.com/nipsey-cosmo/tune-song-overlay/releases). Unzip it into a folder you can write to and run `Tune.exe`. Leave the empty file `portable` beside it.
+
+The portable version keeps settings, song history and covers in `data/` beside `Tune.exe`, and WebView2 files in `data/webview/`. It hides "Start with Windows" and does not import settings or history from an installed copy. Your Spotify login stays in Windows Credential Manager.
+
+Quit Tune before moving or updating it. To move it, take the whole folder. To update it, unzip the new version into the same folder and keep `data/`.
+
 ## Install on macOS
 
 Tune needs macOS 14.2 or later. It was tested on Apple Silicon.
@@ -93,7 +103,7 @@ A song with no clear match says "Not found on Spotify". To search again, remove 
 - **Memory only.** The audio is in a 12-second buffer in memory. Tune never writes it to disk.
 - **Always visible.** The ring is on the screen whenever Tune captures.
 
-Other requests: the cover of a found song, and Apple's clip when you click its button. If you connect Spotify, the title and artist of the songs for your playlist go to Spotify, and your login is in Windows Credential Manager (the Keychain on a Mac). Song details are in `%APPDATA%\Tune` on your PC (`~/Library/Application Support/Tune` on a Mac) and nowhere else.
+Other requests: the cover of a found song, and Apple's clip when you click its button. If you connect Spotify, the title and artist of the songs for your playlist go to Spotify, and your login is in Windows Credential Manager (the Keychain on a Mac). Song details are in `%APPDATA%\Tune` on Windows, in `data/` beside `Tune.exe` for the portable version, or in `~/Library/Application Support/Tune` on a Mac.
 
 ## Limits
 
@@ -122,7 +132,7 @@ cd src-tauri && cargo test
 
 On a Mac, `npm run tauri build` makes `Tune.app` and the `.dmg` in `src-tauri/target/release/bundle/macos` and `…/dmg`. Under `npm run tauri dev`, the permission prompt names your terminal, so allow the terminal under **System Settings → Privacy & Security → Screen & System Audio Recording**.
 
-To make a release, set the new version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then push a tag for it (`v0.2.0` for version 0.2.0). The `Release` workflow builds the Windows installer and the macOS `.dmg` on GitHub and attaches them to the release for that tag. To build a tag again, run the workflow by hand with the tag.
+To make a release, set the new version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then push a tag for it (`v0.2.0` for version 0.2.0). The `Release` workflow builds the Windows installer, portable ZIP and macOS `.dmg` on GitHub and attaches them to the release for that tag. To build a tag again, run the workflow by hand with the tag.
 
 ## Licence and credits
 
