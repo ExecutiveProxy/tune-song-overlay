@@ -47,6 +47,8 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-native"] }
 
 [target.'cfg(windows)'.dependencies]
+# System tray icon on Windows only; macOS keeps its Dock icon with no menu bar icon.
+tauri = { version = "2", features = ["tray-icon"] }
 # Same version as Tauri's, so there is one copy of the bindings and HWND types match.
 windows = { version = "0.61", features = [
   "Wdk_System_SystemServices",
