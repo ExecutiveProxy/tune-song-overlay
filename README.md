@@ -43,8 +43,8 @@ Tune lives in one corner of the screen.
 
 - **Pause or resume:** click the ring.
 - **Heart a song:** click its card. The stripe at the bottom of the card shows the time that is left. It stops while the cursor is on the card.
-- **Open the Tune window:** move the cursor to the ring, then click the button that slides out next to it. The Dock icon (Mac), the taskbar button (Windows) and starting Tune again open it too.
-- **Quit:** use **Quit Tune** on the Settings tab, or Cmd+Q on a Mac. Closing the window does not stop Tune.
+- **Open the Tune window:** move the cursor to the ring, then click the button that slides out next to it. The Dock icon (Mac), the system tray icon (Windows) and starting Tune again open it too.
+- **Quit:** use **Quit Tune** on the Settings tab, right-click the tray icon on Windows, or press Cmd+Q on a Mac. Closing the window does not stop Tune: on Windows it hides to the system tray (check the `^` overflow arrow on the taskbar if Windows 11 hides the icon).
 
 | In the corner | Meaning |
 |---|---|
