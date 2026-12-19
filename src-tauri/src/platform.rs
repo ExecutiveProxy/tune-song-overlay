@@ -11,17 +11,15 @@ mod imp {
     use windows::Win32::Foundation::COLORREF;
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR};
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsIconic, SetForegroundWindow, ShowWindow, SHOW_WINDOW_CMD, SW_MINIMIZE, SW_RESTORE,
-        SW_SHOW, SW_SHOWMINNOACTIVE,
+        IsIconic, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW,
     };
 
-    // A hidden window has no taskbar button, so on Windows "away" is minimised. These three use
-    // Win32 and not Tauri's setters: tao believes that the window is hidden, because it has no
-    // way to start one minimised without a flash, and it hides the window again on each setter
-    // call. The overlay has the same rule (DESIGN.md §5.5).
+    // The window starts hidden (`visible(false)`), and a close hides it to the system tray.
+    // `put_away` and `bring_up` use Win32 directly so `bring_up` restores a minimised window
+    // without un-maximising a maximised one, and `put_away` does not rely on tao's cached
+    // `VISIBLE` flag (which stays false when `bring_up` shows the window via Win32).
 
-    /// Puts the new window in the taskbar, minimised, without taking the focus. Its title bar
-    /// is orange.
+    /// Sets the orange title bar. The window starts hidden in the tray, without taking focus.
     pub fn start_away(window: &WebviewWindow) {
         if let Ok(hwnd) = window.hwnd() {
             let Color(r, g, b, _) = crate::ORANGE;
@@ -38,12 +36,16 @@ mod imp {
                 );
             }
         }
-        show(window, SW_SHOWMINNOACTIVE);
     }
 
-    /// Minimises the window to its taskbar button.
+    /// Hides the window to the system tray.
     pub fn put_away(window: &WebviewWindow) {
-        show(window, SW_MINIMIZE);
+        if let Ok(hwnd) = window.hwnd() {
+            // SAFETY: a plain Win32 call on our own live window handle.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
     }
 
     /// Shows the window in front, with the focus.
@@ -57,15 +59,6 @@ mod imp {
             let away = IsIconic(hwnd).as_bool();
             let _ = ShowWindow(hwnd, if away { SW_RESTORE } else { SW_SHOW });
             let _ = SetForegroundWindow(hwnd);
-        }
-    }
-
-    fn show(window: &WebviewWindow, how: SHOW_WINDOW_CMD) {
-        if let Ok(hwnd) = window.hwnd() {
-            // SAFETY: a plain Win32 call on our own live window handle.
-            unsafe {
-                let _ = ShowWindow(hwnd, how);
-            }
         }
     }
 

@@ -62,6 +62,10 @@ static SHOW_CARD: AtomicBool = AtomicBool::new(false);
 /// hotkey does nothing between a start and the first song.
 static LAST: Mutex<Option<Track>> = Mutex::new(None);
 
+/// The Windows tray menu's Pause / Resume item. Kept in step with `set_paused`.
+#[cfg(windows)]
+struct PauseItem(tauri::menu::MenuItem<tauri::Wry>);
+
 /// Capture state shared by the hotkeys and the commands.
 struct Capture {
     source: Mutex<PlatformSource>,
@@ -134,8 +138,9 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == APP_WINDOW {
-                    // Tune goes on without its window. The Dock icon (macOS) or the taskbar
-                    // button (Windows) brings the window back, and Settings has Quit.
+                    // Tune goes on without its window. The Dock icon (macOS) or the system tray
+                    // icon (Windows) brings the window back, and Settings (and the tray menu on
+                    // Windows) has Quit.
                     api.prevent_close();
                     if let Some(window) = window.get_webview_window(APP_WINDOW) {
                         platform::put_away(&window);
@@ -207,6 +212,8 @@ fn start(app: &App) -> anyhow::Result<()> {
     }
     overlay::create(app)?;
     app_window(app)?;
+    #[cfg(windows)]
+    tray(app)?;
     // Another app can own a hotkey. The ring still pauses Tune, so that isn't fatal.
     if let Err(e) = hotkeys(app) {
         eprintln!("hotkeys: couldn't register: {e:#}");
@@ -249,16 +256,16 @@ fn webview<'a>(app: &'a App, label: &str, page: &str) -> WebviewWindowBuilder<'a
     }
 }
 
-/// The app window. It starts out of the way, and a close puts it away again. The ring's
-/// button, the Dock icon (macOS) and the taskbar button (Windows) open it.
+/// The app window. It starts hidden, and a close puts it away again. The ring's button, the
+/// Dock icon (macOS) and the system tray icon (Windows) open it.
 fn app_window(app: &App) -> tauri::Result<()> {
     let window = webview(app, APP_WINDOW, "app.html");
     // The title bar lets the window's colour through, and the page covers the rest of it. On
     // Windows `start_away` gives the title bar its colour.
     #[cfg(target_os = "macos")]
     let window = window.title_bar_style(tauri::TitleBarStyle::Transparent);
-    // wry moves the keyboard focus into each new webview, also in a hidden window. Windows then
-    // left the focus in the minimised window, so a start took the keyboard from the user's app.
+    // wry moves the keyboard focus into each new webview, also in a hidden window. Leaving
+    // focus off prevents startup from taking the keyboard from the user's app.
     #[cfg(windows)]
     let window = window.focused(false);
     let ground = if cfg!(target_os = "macos") {
@@ -480,11 +487,16 @@ fn set_paused(app: &AppHandle, paused: bool) {
         }
         emit_state(app);
     }
+    drop(source);
+    #[cfg(windows)]
+    if let Some(item) = app.try_state::<PauseItem>() {
+        let _ = item.0.set_text(pause_label(overlay::is_paused()));
+    }
 }
 
-/// A click on the ring, and the pause hotkey.
+/// A click on the ring, the pause hotkey, and the Windows tray menu.
 fn toggle_pause(app: &AppHandle) {
-    // Before the first-run screen is done, capture never starts: the hotkey shows that screen.
+    // Before the first-run screen is done, capture never starts: show that screen instead.
     if !settings(app).welcomed {
         show_app(app);
         return;
@@ -522,9 +534,9 @@ fn playing_app(app: &AppHandle) -> Option<String> {
 }
 
 /// Fingerprints the last 8 s, asks Shazam and shows a new find as a card. Only the
-/// fingerprint leaves the machine (hard constraint 3). `manual` is the hotkey: it always
-/// shows the card. The engine's own queries show a song once in 10 minutes
-/// (DESIGN.md §3.3).
+/// fingerprint leaves the machine (hard constraint 3). `manual` is the hotkey or the Windows
+/// tray menu: it always shows the card. The engine's own queries show a song once in 10
+/// minutes (DESIGN.md §3.3).
 fn identify_now(app: &AppHandle, manual: bool) {
     if manual {
         SHOW_CARD.store(true, Ordering::Relaxed);
@@ -664,6 +676,64 @@ async fn download_art(app: &AppHandle, key: &str, url: &str) -> anyhow::Result<(
     }
     app.state::<Songs>().set_art(key, &path.to_string_lossy())?;
     Ok(())
+}
+
+/// The Windows system tray icon and menu. macOS uses its Dock icon instead.
+#[cfg(windows)]
+fn tray(app: &App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let pause = item("pause", pause_label(false))?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &item("open", "Open")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("identify", "Identify now")?,
+            &pause,
+            &PredefinedMenuItem::separator(app)?,
+            &item("quit", "Quit")?,
+        ],
+    )?;
+    app.manage(PauseItem(pause));
+
+    let mut builder = TrayIconBuilder::with_id("tune")
+        .tooltip("Tune")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_app(app),
+            "identify" => identify_now(app, true),
+            "pause" => toggle_pause(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_app(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn pause_label(paused: bool) -> &'static str {
+    if paused {
+        "Resume"
+    } else {
+        "Pause"
+    }
 }
 
 /// Three hotkeys from the settings: identify the song now, flip the heart of the last song,
