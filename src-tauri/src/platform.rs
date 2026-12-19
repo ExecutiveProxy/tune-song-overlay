@@ -14,10 +14,11 @@ mod imp {
         IsIconic, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW,
     };
 
-    // The window starts hidden (`visible(false)`), and a close hides it to the system tray.
-    // `put_away` and `bring_up` use Win32 directly so `bring_up` restores a minimised window
-    // without un-maximising a maximised one, and `put_away` does not rely on tao's cached
-    // `VISIBLE` flag (which stays false when `bring_up` shows the window via Win32).
+    // The window starts hidden, and a close hides it to the system tray. These functions use
+    // Win32 and not Tauri's setters: `bring_up` must not un-maximise the window, and tao never
+    // learns that Win32 showed it. So do not call Tauri's setters on this window: tao still
+    // believes that it is hidden, and a setter that changes a window flag hides it again. The
+    // overlay has the same rule (DESIGN.md §5.5).
 
     /// Sets the orange title bar. The window starts hidden in the tray, without taking focus.
     pub fn start_away(window: &WebviewWindow) {
